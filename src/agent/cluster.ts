@@ -32,7 +32,8 @@ export function cosine(a: Vec, b: Vec): number {
   return s;
 }
 
-const JOIN = 0.27;
+// Tuned on a day of real headlines: at 0.20 unrelated stories start to merge.
+const JOIN = 0.25;
 
 /** Assigns each new item to the story it belongs to, comparing with every item in the window. */
 export async function clusterItems(windowMs: number): Promise<number> {
