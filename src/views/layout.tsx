@@ -2,17 +2,16 @@ import { assetVersion } from "#platform";
 import type { ReactNode } from "react";
 import { Button } from "@astryxdesign/core/Button";
 import { Avatar } from "@astryxdesign/core/Avatar";
-import { Card as Surface } from "@astryxdesign/core/Card";
 import { Heading as H } from "@astryxdesign/core/Heading";
 import { Theme } from "@astryxdesign/core/theme";
 import { config } from "../config.ts";
 import { all, categories, settings, type Row } from "../db.ts";
 import { trending } from "../lib/content.ts";
 import { atLeast } from "../lib/auth.ts";
-import { agoHi } from "../lib/text.ts";
+import { agoHi, todayHi } from "../lib/text.ts";
 import { khabarTheme } from "../theme/khabar.js";
 import { Trap } from "./form.tsx";
-import { Disc, Icon, type IconName } from "./icons.tsx";
+import { Icon, type IconName } from "./icons.tsx";
 
 export const asset = (path: string) => `${path}?v=${assetVersion(path)}`;
 export const Raw = ({ html, className }: { html: string; className?: string }) => <div className={className} dangerouslySetInnerHTML={{ __html: html }} />;
@@ -26,7 +25,7 @@ export interface PageProps {
 }
 const adsReady = (s: Record<string, string>) => s.ads_enabled === "1" && /^ca-pub-\d{16}$/.test(s.ads_publisher);
 
-const Logo = ({ name }: { name: string }) => <a className="logo" href="/"><img src="/favicon.svg" alt="" width="40" height="40" />{name}</a>;
+const Logo = ({ name }: { name: string }) => <a className="logo" href="/">{name}</a>;
 
 export const Page = async (p: PageProps) => {
   const s = await settings();
@@ -39,11 +38,9 @@ export const Page = async (p: PageProps) => {
   const adsOn = p.ads && adsReady(s) && !atLeast(p.user, "writer");
   const here = (path: string) => (p.path === path ? "page" as const : undefined);
   const tabs: [string, string, IconName][] = [["/", "होम", "home"], ["/latest", "ताज़ा", "clock"], ["/trending", "ट्रेंडिंग", "trend"], ["/bookmarks", "सहेजी", "save"], [p.user ? "/account" : "/login", p.user ? "खाता" : "लॉग इन", "user"]];
-  const go = (href: string, label: string, icon: ReactNode, on: boolean) => <a key={href} href={href} aria-current={on ? "page" : undefined}>{icon}<span>{label}</span></a>;
   const hot = p.rail === false ? [] : (await trending(6)).filter((a) => a.id !== p.article?.id).slice(0, 5);
   // Lets the save buttons on every card start in the right state.
   const saved = p.user ? (await all("select article_id id from bookmarks where user_id=? order by created_at desc limit 200", p.user.id)).map((r) => r.id).join(",") : undefined;
-  const foot = <Foot s={s} />;
   return (
     <html lang="hi" data-astryx-theme="khabar">
       <head>
@@ -65,11 +62,12 @@ export const Page = async (p: PageProps) => {
         <meta name="twitter:card" content="summary_large_image" />
         {p.article && <meta property="article:published_time" content={new Date(p.article.published_at).toISOString()} />}
         {p.article && <meta property="article:modified_time" content={new Date(p.article.updated_at).toISOString()} />}
-        <meta name="theme-color" content="#0064e0" />
+        <meta name="theme-color" content="#ffffff" />
         <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
         <link rel="alternate" type="application/rss+xml" title={s.site_name} href="/rss.xml" />
-        <link rel="preload" href="/fonts/mukta-devanagari-700-normal.woff2" as="font" type="font/woff2" crossOrigin="" />
-        <link rel="preload" href="/fonts/mukta-devanagari-400-normal.woff2" as="font" type="font/woff2" crossOrigin="" />
+        <link rel="preload" href="/fonts/anek-devanagari.woff2" as="font" type="font/woff2" crossOrigin="" />
+        <link rel="preload" href="/fonts/anek-latin.woff2" as="font" type="font/woff2" crossOrigin="" />
+        {p.type === "article" && <link rel="preload" href="/fonts/tiro-devanagari.woff2" as="font" type="font/woff2" crossOrigin="" />}
         <link rel="stylesheet" href={asset("/css/site.css")} />
         <script src={asset("/js/theme.js")}></script>
         <script src={asset("/js/site.js")} defer></script>
@@ -80,45 +78,34 @@ export const Page = async (p: PageProps) => {
         <Theme theme={khabarTheme}>
           <a className="skip" href="#main">सीधे ख़बरों पर जाएं</a>
           {p.type === "article" && <div className="progress" aria-hidden="true"></div>}
-          <header className="top">
-            <div className="bar">
+          <header className="masthead">
+            <div className="bar wrap">
               <Logo name={s.site_name} />
+              <p className="today">{todayHi()}</p>
               <form className="find" action="/search" role="search"><Icon name="search" /><input type="search" name="q" aria-label="ख़बर खोजें" placeholder="ख़बर खोजें" /></form>
-              <div className="bar-end">
-                <a className="round only-small" href="/search" aria-label="खोजें"><Icon name="search" /></a>
-                <button type="button" className="round" id="theme" aria-label="हल्का या गहरा रंग चुनें"><Icon name="contrast" /></button>
-                <a className="round only-wide" href="/bookmarks" aria-label="सहेजी ख़बरें"><Icon name="save" /></a>
-                {atLeast(p.user, "writer") && <span className="only-wide"><Button label="Workspace" href="/workspace" variant="secondary" /></span>}
-                <span className="only-wide">{p.user ? <Avatar name={p.user.name} href="/account" alt="मेरा खाता" tooltip={false} size={40} /> : <Button label="लॉग इन" href="/login" variant="primary" />}</span>
-              </div>
+              <a className="tool only-small" href="/search" aria-label="खोजें"><Icon name="search" /></a>
+              <button type="button" className="tool" id="theme" aria-label="हल्का या गहरा रंग चुनें"><Icon name="contrast" /></button>
+              <a className="tool only-wide" href="/bookmarks" aria-label="सहेजी ख़बरें"><Icon name="save" /></a>
+              {atLeast(p.user, "writer") && <span className="only-wide"><Button label="Workspace" href="/workspace" variant="secondary" /></span>}
+              <span className="only-wide">{p.user ? <Avatar name={p.user.name} href="/account" alt="मेरा खाता" tooltip={false} size={40} /> : <Button label="लॉग इन" href="/login" variant="primary" />}</span>
             </div>
-            <nav className="chips" aria-label="विषय चुनें">
+            <nav className="sections" aria-label="विषय">
               <a href="/" aria-current={here("/")}>होम</a>
               <a href="/latest" aria-current={here("/latest")}>ताज़ा</a>
               {cats.map((c) => <a key={c.slug} href={`/${c.slug}`} aria-current={p.section === c.slug ? "page" : undefined}>{c.name}</a>)}
               <a href="/trending" aria-current={here("/trending")}>ट्रेंडिंग</a>
             </nav>
           </header>
-          <div className={p.rail === false ? "shell no-rail" : "shell"}>
-            <nav className="side" aria-label="विषय">
-              {go("/", "होम", <Icon name="home" />, p.path === "/")}
-              {go("/latest", "ताज़ा ख़बरें", <Icon name="clock" />, p.path === "/latest")}
-              {go("/trending", "ट्रेंडिंग", <Icon name="trend" />, p.path === "/trending")}
-              {go("/bookmarks", "सहेजी ख़बरें", <Icon name="save" />, p.path === "/bookmarks")}
-              {go("/series", "सीरीज़", <Icon name="layers" />, p.path === "/series")}
-              <h2>विषय</h2>
-              {cats.map((c) => go(`/${c.slug}`, c.name, <Disc section={c.slug} />, p.section === c.slug))}
-            </nav>
+          <div className={p.rail === false ? "wrap" : "wrap with-rail"}>
             <main id="main">{p.children}</main>
-            {p.rail === false ? foot : (
+            {p.rail !== false && (
               <aside className="rail" aria-label="और ख़बरें">
                 {p.rail}
-                {hot.length > 2 && <Unit title="सबसे ज़्यादा पढ़ी गईं" href="/trending"><ol className="ranked">{hot.map((a) => <li key={a.id}><Card a={a} size="text" /></li>)}</ol></Unit>}
-                <Unit title="न्यूज़लेटर"><p className="soft">सुबह की बड़ी ख़बरें एक ईमेल में।</p><NewsletterForm /></Unit>
-                {foot}
+                {hot.length > 2 && <Unit title="सबसे ज़्यादा पढ़ी गईं" href="/trending"><Ranked items={hot} /></Unit>}
               </aside>
             )}
           </div>
+          <Foot s={s} cats={cats} />
           <nav className="tabbar" aria-label="मुख्य मेन्यू">{tabs.map(([href, label, icon]) => <a key={href} href={href} aria-current={here(href)}><Icon name={icon} /><span>{label}</span></a>)}</nav>
         </Theme>
       </body>
@@ -134,16 +121,20 @@ export const NewsletterForm = () => (
   </form>
 );
 
-const Foot = ({ s }: { s: Record<string, string> }) => (
+const Foot = ({ s, cats }: { s: Record<string, string>; cats: Row[] }) => (
   <footer className="foot">
-    <nav aria-label="साइट की जानकारी"><a href="/about">हमारे बारे में</a><a href="/contact">संपर्क</a><a href="/editorial-policy">संपादकीय नीति</a><a href="/corrections">भूल सुधार</a><a href="/privacy">निजता नीति</a><a href="/terms">शर्तें</a><a href="/rss.xml">RSS</a></nav>
-    <p>{s.site_name}: {s.tagline}</p>
+    <div className="wrap">
+      <div className="foot-brand"><Logo name={s.site_name} /><p>{s.tagline}</p></div>
+      <nav aria-label="सभी विषय"><h2>विषय</h2><ul>{cats.map((c) => <li key={c.slug}><a href={`/${c.slug}`}>{c.name}</a></li>)}<li><a href="/series">सीरीज़</a></li></ul></nav>
+      <nav aria-label="साइट की जानकारी"><h2>जानकारी</h2><ul><li><a href="/about">हमारे बारे में</a></li><li><a href="/contact">संपर्क</a></li><li><a href="/editorial-policy">संपादकीय नीति</a></li><li><a href="/corrections">भूल सुधार</a></li><li><a href="/privacy">निजता नीति</a></li><li><a href="/terms">शर्तें</a></li><li><a href="/rss.xml">RSS</a></li></ul></nav>
+      <section><h2>न्यूज़लेटर</h2><p>सुबह की बड़ी ख़बरें एक ईमेल में।</p><NewsletterForm /></section>
+    </div>
   </footer>
 );
 
-/** A titled card holding a short list or a form. */
-export const Unit = ({ title, href, children }: { title: ReactNode; href?: string; children: ReactNode }) => (
-  <Surface className="unit" padding={5}><Heading href={href}>{title}</Heading>{children}</Surface>
+/** A titled group of stories. The title hangs from a line, the way Hindi letters do. */
+export const Unit = ({ title, href, children, className = "" }: { title: ReactNode; href?: string; children: ReactNode; className?: string }) => (
+  <section className={`unit ${className}`}><Heading href={href}>{title}</Heading>{children}</section>
 );
 
 export const Cover = ({ a, eager }: { a: Row; eager?: boolean }) => (
@@ -153,26 +144,22 @@ export const Time = ({ t }: { t: number }) => <time dateTime={new Date(t).toISOS
 export const SaveButton = ({ id, on }: { id: number; on?: boolean }) => <button type="button" className="act" data-save={id} aria-pressed={on ? "true" : "false"}><Icon name="save" /><span>{on ? "सहेजी गई" : "सहेजें"}</span></button>;
 export const ShareButton = ({ a }: { a: Row }) => <button type="button" className="act" data-share={`${config.siteUrl}/news/${a.slug}`} data-title={a.title}><Icon name="share" /><span>शेयर करें</span></button>;
 
-type CardProps = { a: Row; size?: "lead" | "post" | "text"; level?: 2 | 3; cat?: boolean };
-/** `lead` opens the home page, `post` is a story in the feed, `text` is a line in a list. */
-export const Card = ({ a, size = "post", level = size === "text" ? 3 : 2, cat = true }: CardProps) => {
-  const title = <H level={level} textWrap="pretty"><a href={`/news/${a.slug}`}>{a.title}</a></H>;
-  if (size === "text") return <article className="line">{title}<p className="soft">{cat && <><a href={`/${a.category}`}>{a.cat_name}</a>, </>}<Time t={a.published_at} /></p></article>;
-  const lead = size === "lead";
-  return (
-    <Surface padding={0} className={`post${lead ? " lead" : ""}${a.cover_id ? "" : " plain"}`}>
-      <article>
-        <div className="by"><Disc section={a.category} /><div><a href={`/${a.category}`}>{a.cat_name}</a><Time t={a.published_at} /></div></div>
-        <div className="words">{title}{a.dek && <p>{a.dek}</p>}</div>
-        {a.cover_id ? <Cover a={a} eager={lead} /> : null}
-        <div className="acts"><SaveButton id={a.id} /><ShareButton a={a} /></div>
-      </article>
-    </Surface>
-  );
-};
+type CardProps = { a: Row; size?: "lead" | "top" | "row" | "text"; level?: 2 | 3; cat?: boolean };
+/** `lead` opens a page, `top` opens a group, `row` is a story in a listing, `text` is a headline in a list. */
+export const Card = ({ a, size = "row", level = size === "text" || size === "top" ? 3 : 2, cat = true }: CardProps) => (
+  <article className={`card ${size}${a.cover_id ? "" : " plain"}`}>
+    {a.cover_id && size !== "text" ? <a className="pic" href={`/news/${a.slug}`} tabIndex={-1} aria-hidden="true"><Cover a={a} eager={size === "lead"} /></a> : null}
+    <div className="words">
+      <H level={level} textWrap="pretty"><a href={`/news/${a.slug}`}>{a.title}</a></H>
+      {a.dek && size !== "text" && <p className="dek">{a.dek}</p>}
+      <div className="meta">{cat && <a href={`/${a.category}`}>{a.cat_name}</a>}<Time t={a.published_at} />{(size === "row" || size === "lead") && <SaveButton id={a.id} />}</div>
+    </div>
+  </article>
+);
+export const Ranked = ({ items }: { items: Row[] }) => <ol className="ranked">{items.map((a) => <li key={a.id}><Card a={a} size="text" /></li>)}</ol>;
 
 export const Heading = ({ children, href, h1, more = "सभी देखें" }: { children: ReactNode; href?: string; h1?: boolean; more?: string }) => (
-  <div className={h1 ? "head head-1" : "head"}><H level={h1 ? 1 : 2}>{children}</H>{href && <Button variant="ghost" label={more} href={href} />}</div>
+  <div className={h1 ? "head head-1" : "head"}><H level={h1 ? 1 : 2}>{href ? <a href={href}>{children}</a> : children}</H>{href && <a className="more" href={href} tabIndex={-1} aria-hidden="true">{more}</a>}</div>
 );
 
 export const Ad = async ({ slot, user }: { slot: "home" | "feed" | "article" | "end"; user: Row | null }) => {
