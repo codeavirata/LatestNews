@@ -18,24 +18,30 @@ const local = () => { try { return JSON.parse(localStorage.getItem("saved") || "
 const setLocal = (v) => { try { localStorage.setItem("saved", JSON.stringify(v.slice(0, 200))); } catch {} };
 if (signedIn && local().length) post("/api/bookmarks/import", { ids: local() }).then((r) => { if (r.ok) { setLocal([]); if (location.pathname === "/bookmarks") location.reload(); } });
 
-$$("[data-save]").forEach((b) => {
-  const id = Number(b.dataset.save);
-  const show = (on) => { b.setAttribute("aria-pressed", on); $("span", b).textContent = on ? "सहेजी गई" : "बाद के लिए सहेजें"; };
-  if (!signedIn) show(local().includes(id));
-  b.addEventListener("click", async () => {
-    const on = b.getAttribute("aria-pressed") !== "true";
+const onAccount = (document.body.dataset.saved || "").split(",").map(Number);
+const showSaved = (b, on) => { b.setAttribute("aria-pressed", on); $("span", b).textContent = on ? "सहेजी गई" : "सहेजें"; };
+const markSaved = () => $$("[data-save]").forEach((b) => showSaved(b, (signedIn ? onAccount : local()).includes(Number(b.dataset.save))));
+markSaved();
+const say = (b, text) => { const label = $("span", b), was = label.textContent; if (was === text) return; label.textContent = text; setTimeout(() => (label.textContent = was), 2000); };
+
+/* One listener, so cards added later work too. */
+document.addEventListener("click", async (e) => {
+  const b = e.target.closest("[data-save], [data-share], [data-copy]");
+  if (!b) return;
+  if (b.dataset.save) {
+    const id = Number(b.dataset.save), on = b.getAttribute("aria-pressed") !== "true";
     if (signedIn) { const r = await post("/api/bookmarks", { id, on }).catch(() => null); if (!r?.ok) return; }
     else setLocal(on ? [id, ...local().filter((x) => x !== id)] : local().filter((x) => x !== id));
-    show(on);
-  });
+    return $$(`[data-save="${id}"]`).forEach((x) => showSaved(x, on));
+  }
+  const url = b.dataset.share || b.dataset.copy;
+  try {
+    if (b.dataset.share && navigator.share) await navigator.share({ title: b.dataset.title, url });
+    else { await navigator.clipboard.writeText(url); say(b, "लिंक कॉपी हो गया"); }
+  } catch {}
 });
 const box = $("#local-saved");
-if (box && !signedIn && local().length) fetch("/api/cards?ids=" + local().join(",")).then((r) => r.text()).then((h) => { if (h) box.innerHTML = h; });
-
-$$("[data-copy]").forEach((b) => b.addEventListener("click", async () => {
-  try { await navigator.clipboard.writeText(b.dataset.copy); } catch { return; }
-  const label = $("span", b), t = label.textContent; label.textContent = "लिंक कॉपी हो गया"; setTimeout(() => (label.textContent = t), 2000);
-}));
+if (box && !signedIn && local().length) fetch("/api/cards?ids=" + local().join(",")).then((r) => r.text()).then((h) => { if (h) { box.innerHTML = h; markSaved(); } });
 
 /* Counts a read once it has been on screen for a few seconds. No cookies, no personal data. */
 let ref = ""; try { ref = document.referrer ? new URL(document.referrer).host : ""; } catch {}

@@ -64,9 +64,9 @@ app.route("/", admin);
 app.route("/", pub);
 
 app.notFound(async (c) => page(c, <Page title="यह पन्ना नहीं मिला" path={c.req.path} user={c.get("user") ?? null} noindex>
-    <Heading h1>यह पन्ना नहीं मिला</Heading>
+    <div className="sheet"><Heading h1>यह पन्ना नहीं मिला</Heading>
     <p className="lede">लिंक पुराना हो सकता है या ख़बर हटाई जा चुकी है।</p>
     <form className="searchbar" action="/search"><input type="search" name="q" aria-label="ख़बर खोजें" placeholder="ख़बर खोजें" /><Submit label="खोजें" /></form>
-    <Button label="ताज़ा ख़बरें देखें" href="/latest" size="lg" />
+    <Button label="ताज़ा ख़बरें देखें" href="/latest" size="lg" /></div>
   </Page>, 404));
 app.onError((e, c) => { console.error(c.req.method, c.req.path, e); return c.html(`<!DOCTYPE html><html lang="hi"><meta charset="utf-8"><title>गड़बड़ी</title><p>यह पन्ना अभी नहीं खुल पाया। थोड़ी देर बाद फिर कोशिश करें।</p><p><a href="/">मुख्य पन्ना</a></p></html>`, 500); });

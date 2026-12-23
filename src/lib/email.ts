@@ -26,6 +26,6 @@ export async function sendMail(to: string, subject: string, html: string, opts: 
 }
 
 export function mailLayout(site: string, inner: string): string {
-  return `<div style="font-family:'Noto Sans Devanagari',Arial,sans-serif;max-width:560px;margin:0 auto;color:#12182a;line-height:1.7">
-<p style="color:#c4161c;font-weight:700;font-size:20px;margin:0 0 20px">${site}</p>${inner}</div>`;
+  return `<div style="font-family:'Noto Sans Devanagari',Arial,sans-serif;max-width:560px;margin:0 auto;color:#0a1317;line-height:1.7">
+<p style="color:#0064e0;font-weight:700;font-size:20px;margin:0 0 20px">${site}</p>${inner}</div>`;
 }

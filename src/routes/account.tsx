@@ -20,8 +20,8 @@ const form = async (c: Context) => { const b = await c.req.parseBody({ all: true
 const safeNext = (n: string | undefined) => (n && /^\/(?![/\\])[^\s\\]*$/.test(n) ? n : "/account");
 
 const Shell = async ({ title, path, user, msg, err, children }: any) => (
-  <Page title={title} path={path} user={user} noindex>
-    <div className={user ? "panel" : "panel narrow"}>
+  <Page title={title} path={path} user={user} noindex rail={false}>
+    <div className={user ? "panel sheet" : "panel sheet narrow"}>
       <Heading h1>{title}</Heading>
       {msg && <Banner status="info" title={msg} />}{err && <Banner status="error" title={err} />}
       {children}
