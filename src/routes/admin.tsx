@@ -1,0 +1,326 @@
+import { Hono, type Context } from "hono";
+import { raw } from "hono/html";
+import { config } from "../config.ts";
+import { all, audit, categories, DEFAULTS, now, one, run, setSetting, settings, type Row } from "../db.ts";
+import type { Env } from "../types.ts";
+import { createInvite, requireRole, ROLES, validEmail, type Role } from "../lib/auth.ts";
+import { emailReady, mailLayout, sendMail } from "../lib/email.ts";
+import { articleUrl, listPublished } from "../lib/content.ts";
+import { dayKey, escapeHtml, parseList } from "../lib/text.ts";
+import { listModels, usedToday } from "../agent/gemini.ts";
+import { fetchFeed } from "../agent/feeds.ts";
+import { agentRunning, draftCluster, runAgent } from "../agent/run.ts";
+import { Desk, Field, Toggle, when } from "../views/admin-layout.tsx";
+
+export const admin = new Hono<Env>();
+admin.use("/admin/*", requireRole("admin"));
+admin.use("/admin", requireRole("admin"));
+const me = (c: Context<Env>) => c.get("user")!;
+const go = (c: Context, path: string, ok = "", err = "") => c.redirect(`${path}${ok || err ? `?${new URLSearchParams(ok ? { ok } : { err })}` : ""}`, 303);
+const notes = (c: Context) => ({ msg: c.req.query("ok"), err: c.req.query("err") });
+const body = async (c: Context) => { const b = await c.req.parseBody({ all: true }); return { has: (k: string) => b[k] !== undefined, get: (k: string, n = 500) => String([b[k]].flat()[0] ?? "").trim().slice(0, n), list: (k: string) => [b[k] ?? []].flat().map(String) }; };
+const num = (n: any) => Number(n ?? 0).toLocaleString("en-IN");
+
+/* ---------- analytics ---------- */
+admin.get("/admin", async (c) => {
+  const days = c.req.query("days") === "7" ? 7 : 30;
+  const keys = Array.from({ length: days }, (_, i) => dayKey(now() - (days - 1 - i) * 864e5));
+  const by = Object.fromEntries((await all("select day,sum(count) n from page_views where day>=? group by day", keys[0])).map((r) => [r.day, Number(r.n)]));
+  const data = keys.map((d) => ({ d, n: by[d] ?? 0 })), total = data.reduce((a, b) => a + b.n, 0), raw0 = Math.max(4, ...data.map((d) => d.n));
+  const mag = 10 ** Math.floor(Math.log10(raw0 / 2)), step = [1, 2, 5, 10].map((m) => m * mag).find((s) => s * 2 >= raw0)!, max = step * 2;
+  const label = (d: string) => new Date(`${d}T00:00:00Z`).toLocaleDateString("en-IN", { day: "numeric", month: "short", timeZone: "UTC" });
+  const top = await all("select a.title,a.slug,sum(v.count) n from views v join articles a on a.id=v.article_id where v.day>=? group by a.id order by n desc limit 10", keys[0]);
+  const refs = await all("select referrer,sum(count) n from page_views where day>=? group by referrer order by n desc limit 10", keys[0]);
+  const c1 = async (q: string, ...a: any[]) => num((await one(q, ...a))!.n);
+  return c.html(
+    <Desk title="Analytics" path="/admin" user={me(c)} {...notes(c)} actions={<nav class="tabs"><a href="/admin?days=7" aria-current={days === 7 ? "page" : undefined}>7 days</a><a href="/admin" aria-current={days === 30 ? "page" : undefined}>30 days</a></nav>}>
+      <dl class="tiles">
+        <div><dt>Page reads, last {days} days</dt><dd>{num(total)}</dd></div>
+        <div><dt>Published articles</dt><dd>{await c1("select count(*) n from articles where status='published'")}</dd></div>
+        <div><dt>Waiting for review</dt><dd><a href="/workspace?status=review">{await c1("select count(*) n from articles where status='review'")}</a></dd></div>
+        <div><dt>Accounts</dt><dd>{await c1("select count(*) n from users")}</dd></div>
+        <div><dt>Newsletter readers</dt><dd>{await c1("select count(*) n from subscribers where status='active'")}</dd></div>
+      </dl>
+      <h2>Page reads per day</h2>
+      <div class="chart" role="img" aria-label={`Page reads per day for ${days} days, ${num(total)} in total. The table below has every value.`}>
+        <div class="axis">{[max, step, 0].map((t) => <span style={`bottom:${(t / max) * 100}%`}>{num(t)}</span>)}</div>
+        <div class="plot">{data.map((d, i) => <div class="slot" tabindex={0} data-tip={`${label(d.d)}: ${num(d.n)}`}><i style={`height:${(d.n / max) * 100}%`}></i>{(i === 0 || i === days - 1 || i === Math.floor(days / 2)) && <span>{label(d.d)}</span>}</div>)}</div>
+      </div>
+      <details><summary>Show as a table</summary><table><thead><tr><th>Day</th><th class="n">Page reads</th></tr></thead><tbody>{[...data].reverse().map((d) => <tr><td>{label(d.d)}</td><td class="n">{num(d.n)}</td></tr>)}</tbody></table></details>
+      <div class="cols"><section><h2>Most read articles</h2>{top.length ? <table><tbody>{top.map((r) => <tr><td lang="hi"><a href={`/news/${r.slug}`}>{r.title}</a></td><td class="n">{num(r.n)}</td></tr>)}</tbody></table> : <p>No reads counted yet.</p>}</section>
+        <section><h2>Where readers come from</h2>{refs.length ? <table><tbody>{refs.map((r) => <tr><td>{r.referrer || "Direct or unknown"}</td><td class="n">{num(r.n)}</td></tr>)}</tbody></table> : <p>No visits counted yet.</p>}</section></div>
+      <p class="soft">Counted without cookies or personal data. A read counts after four seconds on screen. Known bots are left out.</p>
+    </Desk>,
+  );
+});
+
+/* ---------- news agent ---------- */
+const AGENT_FIELDS: [string, string, number, number, string?][] = [
+  ["agent_interval_min", "Minutes between runs", 15, 1440], ["agent_min_outlets", "Outlets needed before drafting", 2, 10, "Never below 2, so no draft rests on one outlet."],
+  ["agent_drafts_per_run", "Most drafts in one run", 1, 20], ["agent_window_hours", "Use reports from the last hours", 6, 72],
+  ["agent_daily_calls", "Gemini calls a day, for each model", 1, 5000, "Each draft uses one call on each model. Set this to the daily limit shown in Google AI Studio."],
+  ["similarity_run_words", "Block when this many words in a row match a source", 6, 15], ["similarity_overlap_pct", "Block when this % of phrases match one source", 5, 25],
+];
+admin.get("/admin/agent", async (c) => {
+  const s = await settings(), feeds = await all("select f.*,(select count(*) from items i where i.feed_id=f.id) items from feeds f order by outlet");
+  const stories = await all("select * from clusters where outlets>=2 and updated_at>? order by status='new' desc, outlets desc, updated_at desc limit 25", now() - 2 * 864e5);
+  const runs = await all("select * from agent_runs order by id desc limit 8"), autoCats = parseList(s.autopublish_categories);
+  const used = [s.agent_model_facts, s.agent_model_write];
+  return c.html(
+    <Desk title="News agent" path="/admin/agent" user={me(c)} {...notes(c)} actions={<form method="post" action="/admin/agent/run"><button disabled={agentRunning()}>{agentRunning() ? "Running" : "Run now"}</button></form>}>
+      {!config.geminiKey && <p class="msg">No Gemini key on the server yet. The agent can collect and group stories, but it cannot write drafts. Set GEMINI_API_KEY and restart.</p>}
+      <p>{s.agent_enabled === "1" ? `Runs every ${s.agent_interval_min} minutes.` : "Not running on a schedule."} Gemini calls today: {await usedToday(used[0])} of {s.agent_daily_calls} for finding facts, {await usedToday(used[1])} of {s.agent_daily_calls} for writing.</p>
+      <h2>Stories reported by several outlets</h2>
+      {stories.length ? <div class="scroll"><table><thead><tr><th>Story</th><th class="n">Outlets</th><th>State</th><th></th></tr></thead><tbody>{stories.map((x) => <tr>
+        <td lang="hi">{x.title}{x.note && <span class="soft" lang="en"> {x.note}</span>}</td><td class="n">{x.outlets}</td><td>{({ new: "Waiting", drafted: "Drafted", thin: "Left", dismissed: "Dismissed" } as any)[x.status]}</td>
+        <td>{x.article_id ? <a href={`/workspace/edit/${x.article_id}`}>Open draft</a> : x.status !== "dismissed" && <form class="inline" method="post" action={`/admin/agent/story/${x.id}`}><button class="quiet" name="do" value="draft" disabled={!config.geminiKey}>Draft</button><button class="quiet" name="do" value="dismiss">Dismiss</button></form>}</td></tr>)}</tbody></table></div> : <p>No shared stories yet. Press Run now to read the feeds.</p>}
+      <h2>Outlets</h2>
+      <p class="soft">The agent reads RSS feeds and obeys each site's robots.txt. Turn on full pages only for outlets whose terms allow it. Pages marked as paid are always skipped.</p>
+      <div class="scroll"><table><thead><tr><th>Outlet and feed</th><th>Last read</th><th class="n">Stories kept</th><th></th></tr></thead><tbody>{feeds.map((f) => <tr>
+        <td><b lang="hi">{f.outlet}</b><br /><span class="soft url">{f.url}</span>{f.last_error && <span class="bad">{f.last_error}</span>}</td><td>{when(f.last_ok_at)}</td><td class="n">{f.items}</td>
+        <td><form class="inline" method="post" action={`/admin/agent/feed/${f.id}`}><button class="quiet" name="do" value="test">Read now</button><button class="quiet" name="do" value="toggle">{f.enabled ? "Pause" : "Resume"}</button><button class="quiet" name="do" value="pages">{f.read_pages ? "Feed only" : "Read full pages"}</button><button class="quiet danger" name="do" value="delete">Remove</button></form></td></tr>)}</tbody></table></div>
+      <form class="card row" method="post" action="/admin/agent/feed"><Field label="Outlet name" name="outlet" required lang="hi" /><Field label="RSS address" name="url" type="url" required placeholder="https://" /><button>Add outlet</button></form>
+      <h2>Settings</h2>
+      <form class="card" method="post" action="/admin/agent/settings">
+        <Toggle label="Run on a schedule" name="agent_enabled" on={s.agent_enabled === "1"} hint="Drafts go to Review. Nothing is published by this switch." />
+        <div class="cols">{AGENT_FIELDS.map(([k, l, min, max, hint]) => <Field label={l} name={k} type="number" min={min} max={max} value={s[k]} hint={hint} required />)}
+          <Field label="Model that finds facts" name="agent_model_facts" value={s.agent_model_facts} required /><Field label="Model that writes" name="agent_model_write" value={s.agent_model_write} required /></div>
+        <fieldset><legend>Publish without review</legend>
+          <Toggle label="Let the agent publish some drafts by itself" name="autopublish" on={s.autopublish === "1"} hint="Off by default. Google's ad policy names automatically generated content without manual review as something it does not allow ads on, so this can cost the site its ads and search ranking." />
+          <p>Even when on, a draft waits for an editor if the subject is sensitive, the reports disagree, a number is unsupported, or the wording is too close to a source.</p>
+          <div class="cols"><Field label="Outlets needed" name="autopublish_min_outlets" type="number" min={3} max={10} value={s.autopublish_min_outlets} required /><Field label="Most in 24 hours" name="autopublish_daily" type="number" min={1} max={50} value={s.autopublish_daily} required /></div>
+          <p>Sections where it is allowed</p><div class="checks">{(await categories()).map((k) => <label class="toggle"><input type="checkbox" name="autopublish_categories" value={k.slug} checked={autoCats.includes(k.slug)} /><span lang="hi">{k.name}</span></label>)}</div>
+        </fieldset>
+        <button>Save agent settings</button> <button class="quiet" formaction="/admin/agent/models" formnovalidate>Test the Gemini key</button>
+      </form>
+      <h2>Recent runs</h2>
+      {runs.length ? runs.map((r) => <details><summary>{when(r.started_at)}: {r.finished_at ? `${r.fetched} feeds read, ${r.new_items} new reports, ${r.drafted} drafts${r.published ? `, ${r.published} published` : ""}` : "running or interrupted"}</summary><pre lang="hi">{r.log || "No problems."}</pre></details>) : <p>The agent has not run yet.</p>}
+    </Desk>,
+  );
+});
+admin.post("/admin/agent/run", async (c) => { if (agentRunning()) return go(c, "/admin/agent", "", "The agent is already running."); void runAgent("manual"); await audit(me(c).id, "agent.run"); return go(c, "/admin/agent", "The agent has started. Reload in a minute to see the result."); });
+admin.post("/admin/agent/models", async (c) => {
+  try {
+    const s = await settings(), list = await listModels(), missing = [s.agent_model_facts, s.agent_model_write].filter((m) => !list.includes(m));
+    return missing.length ? go(c, "/admin/agent", "", `The key works, but it has no model named ${missing.join(" or ")}. Available: ${list.filter((m) => /flash/.test(m)).slice(0, 12).join(", ")}`) : go(c, "/admin/agent", "The key works and both models are available.");
+  } catch (e) { return go(c, "/admin/agent", "", (e as Error).message); }
+});
+admin.post("/admin/agent/settings", async (c) => {
+  const b = await body(c), before = { ...(await settings()) }, changed: string[] = [];
+  const put = async (k: string, v: string) => { if (before[k] !== v) { await setSetting(k, v); changed.push(`${k}: ${before[k]} → ${v}`); } };
+  for (const [k, l, min, max] of [...AGENT_FIELDS, ["autopublish_min_outlets", "Outlets needed", 3, 10], ["autopublish_daily", "Most in 24 hours", 1, 50]] as [string, string, number, number][]) {
+    const v = Number(b.get(k)); if (!Number.isInteger(v) || v < min || v > max) return go(c, "/admin/agent", "", `"${l}" must be between ${min} and ${max}.`);
+    await put(k, String(v));
+  }
+  for (const k of ["agent_model_facts", "agent_model_write"]) { if (!/^[\w.-]{3,80}$/.test(b.get(k))) return go(c, "/admin/agent", "", "Enter a valid model name."); await put(k, b.get(k)); }
+  for (const k of ["agent_enabled", "autopublish"]) await put(k, b.has(k) ? "1" : "0");
+  const ok = (await categories()).map((x) => x.slug);
+  await put("autopublish_categories", JSON.stringify(b.list("autopublish_categories").filter((x) => ok.includes(x))));
+  if (changed.length) await audit(me(c).id, "settings.agent", "", changed.join("; "));
+  return go(c, "/admin/agent", "Agent settings saved.");
+});
+admin.post("/admin/agent/feed", async (c) => {
+  const b = await body(c); let u: URL; try { u = new URL(b.get("url")); } catch { return go(c, "/admin/agent", "", "Enter the full RSS address."); }
+  if (!/^https?:$/.test(u.protocol) || !b.get("outlet")) return go(c, "/admin/agent", "", "Enter a name and a web address.");
+  await run("insert or ignore into feeds(outlet,url) values(?,?)", b.get("outlet", 60), u.href); await audit(me(c).id, "feed.add", u.href);
+  return go(c, "/admin/agent", "Outlet added. Press Read now to test it.");
+});
+admin.post("/admin/agent/feed/:id", async (c) => {
+  const f = await one("select * from feeds where id=?", Number(c.req.param("id"))), act = (await body(c)).get("do"); if (!f) return go(c, "/admin/agent");
+  let ok = "Saved.";
+  if (act === "test") { try { const r = await fetchFeed(f, Number((await settings()).agent_window_hours) * 3600e3); ok = `${f.outlet}: ${r.total} reports in the feed, ${r.added} new.`; } catch (e) { return go(c, "/admin/agent", "", `${f.outlet}: ${(e as any).cause?.message || (e as Error).message}`); } }
+  if (act === "toggle") await run("update feeds set enabled=1-enabled where id=?", f.id);
+  if (act === "pages") await run("update feeds set read_pages=1-read_pages where id=?", f.id);
+  if (act === "delete") { await run("delete from items where feed_id=? and (cluster_id is null or cluster_id not in (select id from clusters where article_id is not null))", f.id);
+    if (await one("select 1 from items where feed_id=?", f.id)) { await run("update feeds set enabled=0 where id=?", f.id); return go(c, "/admin/agent", "", "Some drafts still rely on this outlet's reports, so it was paused instead. Remove it after two weeks."); }
+    await run("delete from feeds where id=?", f.id); ok = "Outlet removed."; }
+  if (act !== "test") await audit(me(c).id, `feed.${act}`, f.url);
+  return go(c, "/admin/agent", ok);
+});
+admin.post("/admin/agent/story/:id", async (c) => {
+  const id = Number(c.req.param("id"));
+  if ((await body(c)).get("do") === "dismiss") { await run("update clusters set status='dismissed' where id=? and article_id is null", id); return go(c, "/admin/agent"); }
+  if (agentRunning()) return go(c, "/admin/agent", "", "Wait until the current run ends.");
+  try { const r = await draftCluster(id, me(c).id); return r.id ? c.redirect(`/workspace/edit/${r.id}`, 303) : go(c, "/admin/agent", "", r.reason); } catch (e) { return go(c, "/admin/agent", "", (e as Error).message); }
+});
+
+/* ---------- users ---------- */
+admin.get("/admin/users", async (c) => {
+  const q = (c.req.query("q") ?? "").trim();
+  const rows = await all("select id,email,name,role,disabled,email_verified,created_at,last_login_at from users where ?='' or email like ? or name like ? order by role='reader', created_at desc limit 200", q, `%${q}%`, `%${q}%`);
+  const inv = await all("select email,role,expires_at from invites where used_at is null and expires_at>? order by created_at desc", now());
+  return c.html(
+    <Desk title="Users" path="/admin/users" user={me(c)} {...notes(c)}>
+      <form class="card row" method="post" action="/admin/users/invite"><Field label="Email" name="email" type="email" required /><div class="field"><label for="f-role">Role</label><select id="f-role" name="role">{["writer", "editor", "admin"].map((r) => <option>{r}</option>)}</select></div><button>Create invite</button></form>
+      <p class="soft">Writers submit work for review. Editors review and publish. Admins also manage people, the agent and settings.</p>
+      {inv.length > 0 && <><h2>Open invites</h2><table><tbody>{inv.map((i) => <tr><td>{i.email}</td><td>{i.role}</td><td>Until {when(i.expires_at)}</td></tr>)}</tbody></table></>}
+      <div class="bar"><h2>People</h2><form><input type="search" name="q" value={q} placeholder="Find by name or email" aria-label="Find by name or email" /></form></div>
+      <div class="scroll"><table><thead><tr><th>Person</th><th>Role</th><th>Last sign-in</th><th></th></tr></thead><tbody>{rows.map((u) => <tr><td><b>{u.name}</b><br /><span class="soft">{u.email}{!u.email_verified && ", email not confirmed"}</span></td>
+        <td><form class="inline" method="post" action={`/admin/users/${u.id}`}><select name="role" aria-label={`Role of ${u.name}`}>{ROLES.map((r) => <option selected={r === u.role}>{r}</option>)}</select><button class="quiet" name="do" value="role">Change</button></form></td><td>{when(u.last_login_at)}</td>
+        <td><form method="post" action={`/admin/users/${u.id}`}><button class={`quiet${u.disabled ? "" : " danger"}`} name="do" value="disable">{u.disabled ? "Allow again" : "Block"}</button></form></td></tr>)}</tbody></table></div>
+    </Desk>,
+  );
+});
+admin.post("/admin/users/invite", async (c) => {
+  const b = await body(c), email = b.get("email").toLowerCase(), role = b.get("role") as Role;
+  if (!validEmail(email) || !["writer", "editor", "admin"].includes(role)) return go(c, "/admin/users", "", "Enter a valid email and role.");
+  const link = await createInvite(email, role, me(c).id), s = await settings();
+  const sent = await sendMail(email, `${s.site_name}: टीम में आपका न्योता`, mailLayout(s.site_name, `<p>आपको ${s.site_name} की टीम में जुड़ने का न्योता मिला है।</p><p><a href="${link}">खाता शुरू करें</a></p><p>यह लिंक 7 दिन तक चलेगा।</p>`), { secret: link });
+  await audit(me(c).id, "user.invite", email, role);
+  // Shown once and never put in an address bar or log.
+  return c.html(<Desk title="Invite created" path="/admin/users" user={me(c)}><p>{sent ? `Sent to ${email}.` : `Email is not set up, so send this link to ${email} yourself.`} It works once, for 7 days.</p><p class="card url">{link}</p><p><a href="/admin/users">Back to users</a></p></Desk>);
+});
+admin.post("/admin/users/:id", async (c) => {
+  const b = await body(c), u = await one("select * from users where id=?", Number(c.req.param("id"))); if (!u) return go(c, "/admin/users");
+  if (u.id === me(c).id) return go(c, "/admin/users", "", "You cannot change your own role or block yourself. Ask another admin.");
+  if (b.get("do") === "role") {
+    const r = b.get("role") as Role; if (!ROLES.includes(r)) return go(c, "/admin/users");
+    const { uniqueUserSlug } = await import("../lib/auth.ts");
+    await run("update users set role=?, slug=coalesce(slug,?) where id=?", r, r === "reader" ? null : await uniqueUserSlug(u.name || "team"), u.id); await audit(me(c).id, "user.role", u.email, `${u.role} → ${r}`);
+  } else { await run("update users set disabled=1-disabled where id=?", u.id); await audit(me(c).id, u.disabled ? "user.unblock" : "user.block", u.email); }
+  await run("delete from sessions where user_id=?", u.id);
+  return go(c, "/admin/users", `${u.name || u.email} updated.`);
+});
+
+/* ---------- newsletter ---------- */
+async function digest(subject: string, intro: string, token: string) {
+  const s = await settings(); let items = await listPublished("a.is_sample=0 and a.published_at>?", [now() - 26 * 3600e3], 8);
+  if (!items.length) items = await listPublished("a.is_sample=0", [], 8);
+  const stop = `${config.siteUrl}/newsletter/unsubscribe/${token}`;
+  return { count: items.length, stop, html: mailLayout(s.site_name, `<h1 style="font-size:22px;line-height:1.4">${escapeHtml(subject)}</h1>${intro ? `<p>${escapeHtml(intro)}</p>` : ""}${items.map((a) => `<p style="margin:22px 0 0"><a href="${articleUrl(a)}" style="color:#22142a;font-size:18px;font-weight:700;text-decoration:none">${escapeHtml(a.title)}</a><br>${escapeHtml(a.dek)}</p>`).join("")}<p style="margin-top:32px;font-size:13px;color:#66586e">आपने ${s.site_name} का न्यूज़लेटर चुना था। <a href="${stop}">इसे बंद करें</a>${s.publisher_address ? `<br>${escapeHtml(s.publisher_address)}` : ""}</p>`) };
+}
+let sending = false;
+admin.get("/admin/newsletter", async (c) => {
+  const n = Number((await one("select count(*) n from subscribers where status='active'"))!.n), past = await all("select * from newsletters order by id desc limit 20");
+  const today = new Date().toLocaleDateString("hi-IN-u-nu-latn", { timeZone: "Asia/Kolkata", day: "numeric", month: "long" });
+  const subject = c.req.query("subject") ?? `${today} की बड़ी ख़बरें`, intro = c.req.query("intro") ?? "", d = await digest(subject, intro, "preview");
+  return c.html(
+    <Desk title="Newsletter" path="/admin/newsletter" user={me(c)} {...notes(c)}>
+      {!emailReady() && <p class="msg">Email is not set up, so nothing can be sent. Set SMTP_URL and MAIL_FROM on the server.</p>}
+      <p>{num(n)} confirmed readers. The letter lists the newest stories from the last day.</p>
+      <form class="card" method="post" action="/admin/newsletter"><Field label="Subject" name="subject" value={subject} required lang="hi" /><Field label="Opening line" name="intro" value={intro} lang="hi" />
+        <button class="quiet" formaction="/admin/newsletter" formmethod="get">Refresh preview</button> <button class="quiet" name="do" value="test">Send a test to me</button> <button name="do" value="send" disabled={!emailReady() || !n || !d.count || sending}>Send to {num(n)} readers</button></form>
+      <h2>Preview</h2><div class="card mail" lang="hi">{raw(d.html)}</div>
+      {past.length > 0 && <><h2>Sent</h2><table><tbody>{past.map((p) => <tr><td lang="hi">{p.subject}</td><td>{when(p.created_at)}</td><td>{p.sent_count} sent{p.failed_count ? `, ${p.failed_count} failed` : ""}</td></tr>)}</tbody></table></>}
+      <p><a href="/admin/newsletter/subscribers.csv">Download readers as CSV</a></p>
+    </Desk>,
+  );
+});
+admin.post("/admin/newsletter", async (c) => {
+  const b = await body(c), subject = b.get("subject", 150), intro = b.get("intro", 400), u = me(c); if (!subject) return go(c, "/admin/newsletter", "", "Write a subject.");
+  if (b.get("do") === "test") { const d = await digest(subject, intro, "test"); return (await sendMail(u.email, `[Test] ${subject}`, d.html)) ? go(c, "/admin/newsletter", `Test sent to ${u.email}.`) : go(c, "/admin/newsletter", "", "The test was not sent. See the email log."); }
+  if (sending || !emailReady()) return go(c, "/admin/newsletter", "", sending ? "A letter is already being sent." : "Email is not set up.");
+  if (!(await digest(subject, intro, "x")).count) return go(c, "/admin/newsletter", "", "There are no published articles to send.");
+  sending = true;
+  const { id } = await run("insert into newsletters(subject,html,user_id,created_at) values(?,?,?,?)", subject, (await digest(subject, intro, "")).html, u.id, now());
+  await audit(u.id, "newsletter.send", `newsletter:${id}`, subject);
+  void (async () => {
+    try { for (const r of await all("select email,token from subscribers where status='active'")) {
+      const d = await digest(subject, intro, r.token), ok = await sendMail(r.email, subject, d.html, { headers: { "List-Unsubscribe": `<${d.stop}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" } });
+      await run(`update newsletters set ${ok ? "sent_count=sent_count+1" : "failed_count=failed_count+1"} where id=?`, id);
+    } } catch (e) { console.error("newsletter", e); } finally { sending = false; }
+  })();
+  return go(c, "/admin/newsletter", "Sending has started. The count below grows as letters go out.");
+});
+const csv = (rows: Row[]) => { if (!rows.length) return ""; const k = Object.keys(rows[0]), cell = (v: any) => { let s = String(v ?? ""); if (/^[=+\-@\t\r]/.test(s)) s = "'" + s; return `"${s.replace(/"/g, '""')}"`; }; return "\ufeff" + [k.join(","), ...rows.map((r) => k.map((x) => cell(r[x])).join(","))].join("\r\n"); };
+const file = (c: Context, name: string, type: string, data: string) => c.body(data, 200, { "content-type": `${type}; charset=utf-8`, "content-disposition": `attachment; filename="${name}"`, "cache-control": "no-store" });
+admin.get("/admin/newsletter/subscribers.csv", async (c) => { await audit(me(c).id, "export.subscribers"); return file(c, "subscribers.csv", "text/csv", csv(await all("select email,status,datetime(created_at/1000,'unixepoch') joined from subscribers order by id"))); });
+
+/* ---------- messages ---------- */
+admin.get("/admin/messages", async (c) => {
+  const rows = await all("select * from messages order by handled, id desc limit 200");
+  return c.html(<Desk title="Messages" path="/admin/messages" user={me(c)}>{rows.length ? rows.map((m) => <article class="card"><p><b>{m.name}</b> <a href={`mailto:${m.email}`}>{m.email}</a> <span class="chip">{m.topic}</span> <span class="soft">{when(m.created_at)}</span></p><p style="white-space:pre-wrap">{m.body}</p><form method="post" action={`/admin/messages/${m.id}`}><button class="quiet">{m.handled ? "Mark as open" : "Mark as handled"}</button></form></article>) : <p>No messages from readers yet.</p>}</Desk>);
+});
+admin.post("/admin/messages/:id", async (c) => { await run("update messages set handled=1-handled where id=?", Number(c.req.param("id"))); return go(c, "/admin/messages"); });
+
+/* ---------- ads and settings ---------- */
+admin.get("/admin/ads", async (c) => {
+  const s = await settings();
+  return c.html(
+    <Desk title="Ads" path="/admin/ads" user={me(c)} {...notes(c)}>
+      <form class="card" method="post" action="/admin/ads">
+        <Field label="AdSense publisher ID" name="ads_publisher" value={s.ads_publisher} placeholder="ca-pub-0000000000000000" pattern="ca-pub-[0-9]{16}" hint="Saving this also fills in /ads.txt." />
+        <Toggle label="Show ads" name="ads_enabled" on={s.ads_enabled === "1"} hint="Turn on after Google approves this site in AdSense." />
+        <h2>Ad unit numbers</h2><p class="soft">Copy each number from AdSense, Ads, By ad unit. A place without a number shows nothing.</p>
+        <div class="cols">{[["ads_slot_home", "Home page, below the lead"], ["ads_slot_feed", "In lists, after the sixth story"], ["ads_slot_article", "Inside long articles"], ["ads_slot_end", "After an article"]].map(([k, l]) => <Field label={l} name={k} value={s[k]} inputmode="numeric" pattern="[0-9]{6,16}" />)}</div>
+        <button>Save ad settings</button>
+      </form>
+      <h2>What keeps this within AdSense rules</h2>
+      <ul><li>No ads on sign-in, account, search, saved, contact, policy, error or empty pages.</li><li>Every ad is labelled, kept apart from links, and has space reserved so the page does not jump.</li><li>Signed-in staff never see ads, so nobody clicks them by accident.</li><li>Ads are turned off on drafts about deaths, sexual violence, communal tension or self-harm. Editors can turn them off on any article.</li><li>For readers in the EEA, the UK and Switzerland, turn on Google's consent message in AdSense, Privacy and messaging.</li></ul>
+    </Desk>,
+  );
+});
+admin.post("/admin/ads", async (c) => {
+  const b = await body(c), pubId = b.get("ads_publisher"), slots = ["ads_slot_home", "ads_slot_feed", "ads_slot_article", "ads_slot_end"];
+  if (pubId && !/^ca-pub-\d{16}$/.test(pubId)) return go(c, "/admin/ads", "", "The publisher ID looks like ca-pub- followed by 16 digits.");
+  if (b.has("ads_enabled") && !pubId) return go(c, "/admin/ads", "", "Add the publisher ID before turning ads on.");
+  for (const k of slots) { if (b.get(k) && !/^\d{6,16}$/.test(b.get(k))) return go(c, "/admin/ads", "", "Ad unit numbers contain digits only."); }
+  for (const k of ["ads_publisher", ...slots]) await setSetting(k, b.get(k)); await setSetting("ads_enabled", b.has("ads_enabled") ? "1" : "0");
+  await audit(me(c).id, "settings.ads", "", `${pubId || "no publisher"}, ads ${b.has("ads_enabled") ? "on" : "off"}`); return go(c, "/admin/ads", "Ad settings saved.");
+});
+const SITE: [string, string, string?][] = [["site_name", "Site name"], ["site_name_en", "Name in English"], ["tagline", "Tagline"], ["site_description", "Description for search engines"], ["desk_name", "Byline for desk articles"], ["contact_email", "Public contact email"], ["publisher_name", "Publisher's legal name", "Google News expects readers to be able to see who runs the site."], ["publisher_address", "Publisher's address"], ["grievance_name", "Grievance officer's name", "India's IT Rules ask digital news publishers to name one."], ["grievance_email", "Grievance officer's email"]];
+admin.get("/admin/settings", async (c) => {
+  const s = await settings(), samples = Number((await one("select count(*) n from articles where is_sample=1"))!.n);
+  return c.html(
+    <Desk title="Settings" path="/admin/settings" user={me(c)} {...notes(c)}>
+      <form class="card" method="post" action="/admin/settings"><div class="cols">{SITE.map(([k, l, h]) => <Field label={l} name={k} value={s[k]} hint={h} lang="hi" />)}</div>
+        <Toggle label="Keep the site out of search engines" name="noindex" on={s.noindex === "1"} hint="On until launch. Turn it off once the sample articles are gone and real ones are up." />
+        <Toggle label="Show source outlets under AI-assisted articles" name="show_sources" on={s.show_sources === "1"} hint="Off by default. Google's spam policy lists republishing other sites' content without adding value or citing the source as scraping, so turning this on is safer for search." />
+        <Toggle label="Label AI-assisted articles" name="show_ai_label" on={s.show_ai_label === "1"} hint="When off, readers can still find out from the Editorial policy page, linked under every article." />
+        <button>Save settings</button></form>
+      {samples > 0 && <form class="card" method="post" action="/admin/samples"><h2>Sample articles</h2><p>{samples} sample articles are on the site. They stay out of the sitemap, RSS and newsletter.</p><button class="quiet danger">Delete all sample articles</button></form>}
+    </Desk>,
+  );
+});
+admin.post("/admin/settings", async (c) => {
+  const b = await body(c), old = { ...(await settings()) }, ch: string[] = [];
+  if (!b.get("site_name")) return go(c, "/admin/settings", "", "The site needs a name.");
+  for (const k of ["contact_email", "grievance_email"]) if (b.get(k) && !validEmail(b.get(k))) return go(c, "/admin/settings", "", "Check the email addresses.");
+  for (const k of [...SITE.map((x) => x[0]), "noindex", "show_sources", "show_ai_label"]) { const v = k in DEFAULTS && ["noindex", "show_sources", "show_ai_label"].includes(k) ? (b.has(k) ? "1" : "0") : b.get(k, 400); if (old[k] !== v) { await setSetting(k, v); ch.push(k); } }
+  if (ch.length) await audit(me(c).id, "settings.site", "", ch.join(", ")); return go(c, "/admin/settings", "Settings saved.");
+});
+admin.post("/admin/samples", async (c) => {
+  for (const t of ["versions", "corrections", "bookmarks", "views"]) await run(`delete from ${t} where article_id in (select id from articles where is_sample=1)`);
+  await run("delete from article_fts where rowid in (select id from articles where is_sample=1)");
+  const r = await run("delete from articles where is_sample=1"); await audit(me(c).id, "article.delete_samples", "", String(r.changes)); return go(c, "/admin/settings", `${r.changes} sample articles deleted.`);
+});
+
+/* ---------- logs and backup ---------- */
+admin.get("/admin/audit", async (c) => {
+  const q = (c.req.query("q") ?? "").trim(), rows = await all("select x.*,u.name from audit x left join users u on u.id=x.user_id where ?='' or x.action like ? or x.target like ? or u.name like ? order by x.id desc limit 300", q, `%${q}%`, `%${q}%`, `%${q}%`);
+  return c.html(<Desk title="Audit log" path="/admin/audit" user={me(c)}><form class="bar"><input type="search" name="q" value={q} placeholder="Find an action or person" aria-label="Find an action or person" /></form><div class="scroll"><table><thead><tr><th>When</th><th>Who</th><th>What</th><th>Details</th></tr></thead><tbody>{rows.map((r) => <tr><td>{when(r.created_at)}</td><td>{r.name ?? "System"}</td><td>{r.action.replace(/[._]/g, " ")} <span class="soft">{r.target}</span></td><td>{r.detail}</td></tr>)}</tbody></table></div></Desk>);
+});
+admin.get("/admin/email", async (c) => {
+  const rows = await all("select * from outbox order by id desc limit 200");
+  return c.html(<Desk title="Email log" path="/admin/email" user={me(c)}>{!emailReady() && <p class="msg">Email is not set up. Messages are listed here but not sent. Sign-in codes appear in the server log.</p>}<div class="scroll"><table><thead><tr><th>When</th><th>To</th><th>Subject</th><th>Result</th></tr></thead><tbody>{rows.map((r) => <tr><td>{when(r.created_at)}</td><td>{r.to_email}</td><td lang="hi">{r.subject}</td><td>{({ sent: "Sent", failed: "Failed", not_sent: "Not sent" } as any)[r.status]} <span class="bad">{r.error}</span></td></tr>)}</tbody></table></div></Desk>);
+});
+export const BACKUP_TABLES = ["settings", "categories", "users", "series", "media", "articles", "versions", "corrections", "bookmarks", "subscribers", "newsletters", "messages", "views", "page_views", "audit", "feeds"];
+admin.get("/admin/backup", async (c) => c.html(
+  <Desk title="Backup" path="/admin/backup" user={me(c)}>
+    <div class="card"><h2>Full backup</h2><p>Articles with history, images, users, readers, settings and logs in one JSON file. Passwords and sign-ins are left out, so staff reset their passwords after a restore.</p><p class="soft">The file contains email addresses. Keep it private.</p><a class="button" href="/admin/backup/full.json">Download backup</a></div>
+    <div class="card"><h2>Articles only</h2><p>A spreadsheet of every article with its text.</p><a class="button quiet" href="/admin/backup/articles.csv">Download articles as CSV</a></div>
+    <div class="card"><h2>Restore</h2><p>On a server with an empty database, run <code>npm run restore -- backup.json</code>.</p></div>
+  </Desk>,
+));
+admin.get("/admin/backup/full.json", async (c) => {
+  await audit(me(c).id, "export.backup");
+  const enc = new TextEncoder(), name = `backup-${dayKey()}.json`;
+  // Streamed row by row, because images can make this large.
+  const stream = new ReadableStream({ async start(ctl) {
+    try {
+      ctl.enqueue(enc.encode(`{"format":1,"created_at":${now()},"tables":{`));
+      for (const [i, t] of BACKUP_TABLES.entries()) {
+        ctl.enqueue(enc.encode(`${i ? "," : ""}"${t}":[`));
+        for (let off = 0, first = true; ; off += 50) {
+          const rows = await all(`select * from ${t} limit 50 offset ${off}`);
+          for (const r of rows) { if (t === "users") { delete r.password_hash; } if (r.bytes) r.bytes = { base64: Buffer.from(r.bytes).toString("base64") }; ctl.enqueue(enc.encode((first ? "" : ",") + JSON.stringify(r))); first = false; }
+          if (rows.length < 50) break;
+        }
+        ctl.enqueue(enc.encode("]"));
+      }
+      ctl.enqueue(enc.encode("}}")); ctl.close();
+    } catch (e) { ctl.error(e); }
+  } });
+  return c.body(stream, 200, { "content-type": "application/json", "content-disposition": `attachment; filename="${name}"`, "cache-control": "no-store" });
+});
+admin.get("/admin/backup/articles.csv", async (c) => { await audit(me(c).id, "export.articles"); return file(c, "articles.csv", "text/csv", csv(await all("select id,status,origin,category,title,dek,slug,body,tags,datetime(published_at/1000,'unixepoch') published from articles order by id"))); });

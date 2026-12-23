@@ -1,0 +1,222 @@
+import { Editor } from "@tiptap/core";
+import StarterKit from "@tiptap/starter-kit";
+import Image from "@tiptap/extension-image";
+import Placeholder from "@tiptap/extension-placeholder";
+
+const $ = <T extends HTMLElement = HTMLElement>(s: string) => document.querySelector<T>(s)!;
+const val = (s: string) => ($(s) as HTMLInputElement | null)?.value ?? "";
+const dialog = (s: string) => $<HTMLDialogElement>(s);
+
+/* ================= Image dialog (composer and media library) ================= */
+let onImage: (m: { id: number; alt: string }) => void = () => {};
+let bitmap: ImageBitmap | null = null;
+type Edit = { turns: number; flip: boolean; ratio: string; pos: string; bright: string; contrast: string };
+const fresh = (): Edit => ({ turns: 0, flip: false, ratio: "", pos: "50", bright: "100", contrast: "100" });
+let edit = fresh(), past: Edit[] = [];
+
+function drawImage() {
+  if (!bitmap) return;
+  const side = edit.turns % 2 === 1, W = side ? bitmap.height : bitmap.width, H = side ? bitmap.width : bitmap.height;
+  let w = W, h = H;
+  const r = Number(edit.ratio);
+  if (r) { if (W / H > r) w = H * r; else h = W / r; }
+  const p = Number(edit.pos) / 100, x = (W - w) * p, y = (H - h) * p, k = Math.min(1, 1600 / w);
+  const cv = $<HTMLCanvasElement>("#img-canvas"), g = cv.getContext("2d")!;
+  cv.width = Math.round(w * k); cv.height = Math.round(h * k);
+  g.filter = `brightness(${edit.bright}%) contrast(${edit.contrast}%)`;
+  g.scale(k, k); g.translate(-x + W / 2, -y + H / 2);
+  if (edit.flip) g.scale(-1, 1);
+  g.rotate((edit.turns * Math.PI) / 2);
+  g.drawImage(bitmap, -bitmap.width / 2, -bitmap.height / 2);
+}
+function change(p: Partial<Edit>) { past.push(edit); edit = { ...edit, ...p }; syncImage(); }
+function syncImage() {
+  for (const [id, k] of [["#img-ratio", "ratio"], ["#img-pos", "pos"], ["#img-bright", "bright"], ["#img-contrast", "contrast"]] as const) ($(id) as HTMLInputElement).value = edit[k];
+  drawImage();
+}
+function stage(editing: boolean) { $("#img-pick").hidden = editing; $("#img-edit").hidden = !editing; $("#img-err").textContent = ""; }
+async function openImages(done: typeof onImage) {
+  onImage = done; stage(false); dialog("#d-image").showModal();
+  const list: any[] = await fetch("/workspace/media.json").then((r) => r.json()).catch(() => []);
+  $("#img-lib").replaceChildren(...list.map((m) => {
+    const b = document.createElement("button"); b.type = "button"; b.title = `${m.alt} (${m.credit})`;
+    const i = new window.Image(); i.src = `/media/${m.id}`; i.alt = m.alt; i.loading = "lazy"; b.append(i);
+    b.onclick = () => { dialog("#d-image").close(); onImage(m); };
+    return b;
+  }));
+}
+if ($("#d-image")) {
+  $("#img-file").addEventListener("change", async (e) => {
+    const f = (e.target as HTMLInputElement).files?.[0]; if (!f) return;
+    try { bitmap = await createImageBitmap(f, { imageOrientation: "from-image" }); } catch { alertLine("This file could not be opened as an image."); return; }
+    edit = fresh(); past = []; stage(true); syncImage(); (e.target as HTMLInputElement).value = "";
+  });
+  document.querySelectorAll<HTMLElement>("[data-img]").forEach((b) => (b.onclick = () => {
+    if (b.dataset.img === "undo") { const p = past.pop(); if (p) { edit = p; syncImage(); } }
+    else if (b.dataset.img === "rotate") change({ turns: (edit.turns + 1) % 4 }); else change({ flip: !edit.flip });
+  }));
+  for (const [id, k] of [["#img-ratio", "ratio"], ["#img-pos", "pos"], ["#img-bright", "bright"], ["#img-contrast", "contrast"]] as const) {
+    let start: Edit | null = null;
+    $(id).addEventListener("input", () => { start ??= edit; edit = { ...edit, [k]: val(id) }; drawImage(); });
+    $(id).addEventListener("change", () => { if (start) past.push(start); start = null; });
+  }
+  $("#img-back").onclick = () => stage(false);
+  $("#img-save").onclick = async () => {
+    const err = $("#img-err"), btn = $<HTMLButtonElement>("#img-save");
+    if (!val("#img-alt").trim() || !val("#img-credit").trim()) return void (err.textContent = "Add a description and a credit.");
+    if (!$<HTMLInputElement>("#img-rights").checked) return void (err.textContent = "Confirm that we may use this photo.");
+    btn.disabled = true;
+    const cv = $<HTMLCanvasElement>("#img-canvas"), blob = await new Promise<Blob | null>((r) => cv.toBlob(r, "image/webp", 0.82));
+    const d = new FormData();
+    d.set("file", blob!, "photo.webp"); d.set("alt", val("#img-alt")); d.set("credit", val("#img-credit")); d.set("rights", "1"); d.set("width", String(cv.width)); d.set("height", String(cv.height));
+    const r = await fetch("/workspace/media", { method: "POST", body: d }).then((x) => x.json()).catch(() => ({ error: "Upload failed. Check your connection and try again." }));
+    btn.disabled = false;
+    if (r.error) return void (err.textContent = r.error);
+    for (const id of ["#img-alt", "#img-credit"]) ($(id) as HTMLInputElement).value = "";
+    $<HTMLInputElement>("#img-rights").checked = false;
+    dialog("#d-image").close(); onImage(r);
+  };
+  if ($("#upload")) $("#upload").onclick = () => openImages(() => location.reload());
+}
+const alertLine = (t: string) => { const s = $("#saved"); if (s) { s.textContent = t; s.classList.add("bad"); } };
+
+/* ================= Composer ================= */
+if ($("#composer")) start();
+function start() {
+  const st = JSON.parse($("#composer").dataset.state!) as { id: number; version: number; status: string; body: string; live: boolean; cover: number | null };
+  let dirty = false, timer = 0, saving: Promise<boolean> | null = null, cover = st.cover;
+
+  const menu = document.createElement("ul"); menu.className = "slash"; menu.hidden = true; menu.setAttribute("role", "listbox"); document.body.append(menu);
+  const blocks: [string, string, () => void][] = [
+    ["शीर्षक", "heading h2 shirshak", () => editor.chain().focus().toggleHeading({ level: 2 }).run()],
+    ["छोटा शीर्षक", "subheading h3", () => editor.chain().focus().toggleHeading({ level: 3 }).run()],
+    ["सूची", "list bullet suchi", () => editor.chain().focus().toggleBulletList().run()],
+    ["क्रम वाली सूची", "numbered ordered list", () => editor.chain().focus().toggleOrderedList().run()],
+    ["उद्धरण", "quote", () => editor.chain().focus().toggleBlockquote().run()],
+    ["तस्वीर", "image photo tasveer", () => insertImage()],
+    ["रेखा", "divider line rekha", () => editor.chain().focus().setHorizontalRule().run()],
+  ];
+  let hits = blocks, at = 0;
+  const query = () => { const { $from, empty } = editor.state.selection; const m = empty && $from.parent.type.name === "paragraph" ? /^\/(\S*)$/.exec($from.parent.textBetween(0, $from.parentOffset)) : null; return m ? m[1].toLowerCase() : null; };
+  function choose(i: number) {
+    const { $from } = editor.state.selection, insert = hits[i][2]; menu.hidden = true;
+    editor.chain().focus().deleteRange({ from: $from.start(), to: $from.pos }).run(); insert();
+  }
+  function slash() {
+    const q = query();
+    hits = q === null ? [] : blocks.filter((b) => (b[0] + " " + b[1]).includes(q));
+    menu.hidden = !hits.length; if (!hits.length) return;
+    at = Math.min(at, hits.length - 1);
+    menu.replaceChildren(...hits.map((b, i) => { const li = document.createElement("li"); li.textContent = b[0]; li.setAttribute("role", "option"); li.setAttribute("aria-selected", String(i === at)); li.onmousedown = (e) => { e.preventDefault(); choose(i); }; return li; }));
+    const r = editor.view.coordsAtPos(editor.state.selection.from); menu.style.left = `${r.left}px`; menu.style.top = `${r.bottom + 6 + scrollY}px`;
+  }
+  const editor = new Editor({
+    element: $("#editor"), content: st.body,
+    extensions: [StarterKit.configure({ heading: { levels: [2, 3] }, codeBlock: false, code: false, link: { openOnClick: false } }), Image, Placeholder.configure({ placeholder: "यहां लिखें। विकल्पों के लिए / दबाएं।" })],
+    editorProps: {
+      attributes: { "aria-label": "Article body", lang: "hi", role: "textbox", "aria-multiline": "true" },
+      handleKeyDown: (_v, e) => {
+        if (menu.hidden) return false;
+        if (e.key === "ArrowDown" || e.key === "ArrowUp") { at = (at + (e.key === "ArrowDown" ? 1 : hits.length - 1)) % hits.length; slash(); return true; }
+        if (e.key === "Enter") { choose(at); return true; }
+        if (e.key === "Escape") { menu.hidden = true; return true; }
+        return false;
+      },
+    },
+    onUpdate: () => { touch(); slash(); }, onSelectionUpdate: () => { slash(); tools(); }, onBlur: () => { menu.hidden = true; },
+  });
+  const insertImage = () => openImages((m) => editor.chain().focus().setImage({ src: `/media/${m.id}`, alt: m.alt }).run());
+  const cmds: Record<string, () => void> = {
+    undo: () => editor.chain().focus().undo().run(), redo: () => editor.chain().focus().redo().run(), bold: () => editor.chain().focus().toggleBold().run(), italic: () => editor.chain().focus().toggleItalic().run(),
+    h2: blocks[0][2], h3: blocks[1][2], ul: blocks[2][2], quote: blocks[4][2], image: insertImage,
+    link: () => {
+      if (editor.isActive("link")) return void editor.chain().focus().extendMarkRange("link").unsetLink().run();
+      const box = $("#link-url") as HTMLInputElement | null;
+      if (box) return void box.parentElement!.remove();
+      const f = document.createElement("form"); f.className = "linkbox"; f.innerHTML = '<input id="link-url" type="url" required placeholder="https://" aria-label="Link address"><button>Add link</button>';
+      f.onsubmit = (e) => { e.preventDefault(); const href = val("#link-url"); f.remove(); editor.chain().focus().setLink({ href }).run(); };
+      $(".tools").after(f); f.querySelector("input")!.focus();
+    },
+  };
+  document.querySelectorAll<HTMLElement>("[data-cmd]").forEach((b) => (b.onclick = () => cmds[b.dataset.cmd!]()));
+  const marks: Record<string, [string, object?]> = { bold: ["bold"], italic: ["italic"], h2: ["heading", { level: 2 }], h3: ["heading", { level: 3 }], ul: ["bulletList"], quote: ["blockquote"], link: ["link"] };
+  const tools = () => { for (const [k, m] of Object.entries(marks)) $(`[data-cmd=${k}]`).setAttribute("aria-pressed", String(editor.isActive(m[0], m[1]))); };
+
+  /* ---- saving ---- */
+  const say = (t: string, bad = false) => { const s = $("#saved"); s.textContent = t; s.classList.toggle("bad", bad); };
+  const data = () => ({
+    version: st.version, title: val("#title"), dek: val("#dek"), body: editor.getHTML(), category: val("#category"), series_id: val("#series"), author_id: val("#author"), cover_id: cover,
+    tags: val("#tags").split(/[,،]/), key_points: val("#points").split("\n"), seo_title: val("#seo-title"), seo_description: val("#seo-desc"), slug: val("#slug"),
+    featured: ($("#featured") as HTMLInputElement | null)?.checked, no_ads: ($("#no-ads") as HTMLInputElement | null)?.checked,
+  });
+  async function save(live = false): Promise<boolean> {
+    if (saving) await saving;
+    if (!dirty && !live) return true;
+    if (st.live && !live) return false;
+    clearTimeout(timer); dirty = false; say("Saving");
+    saving = (async () => {
+      const r = await fetch(`/workspace/api/${st.id}`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...data(), live }) }).catch(() => null);
+      const j = await r?.json().catch(() => null);
+      if (!r?.ok) { dirty = true; say(j?.error ?? "Not saved. Check your connection. Your text is still here.", true); return false; }
+      st.version = j.version; if (!dirty) say(live ? "Live article updated" : "Saved"); return true;
+    })();
+    const ok = await saving; saving = null; return ok;
+  }
+  function touch() { dirty = true; seo(); if (st.live) return say("Changes are not live yet"); say("Not saved yet"); clearTimeout(timer); timer = window.setTimeout(() => save(), 2000); }
+  addEventListener("beforeunload", (e) => { if (dirty) e.preventDefault(); });
+  addEventListener("keydown", (e) => { if ((e.ctrlKey || e.metaKey) && e.key === "s") { e.preventDefault(); save(st.live); } if (e.key === "Escape" && document.body.classList.contains("focus")) document.body.classList.remove("focus"); });
+  document.querySelectorAll("#composer input,#composer textarea,#composer select").forEach((el) => { if (!["keyword", "at", "note", "correction"].includes(el.id)) el.addEventListener("input", touch); });
+  $("#keyword").addEventListener("input", seo);
+  async function act(name: string, body: object = {}) {
+    if (!st.live && !(await save())) return;
+    const r = await fetch(`/workspace/api/${st.id}/${name}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ version: st.version, ...body }) }).catch(() => null);
+    const j = await r?.json().catch(() => null);
+    if (!r?.ok) return say(j?.error ?? "That did not work. Try again.", true);
+    dirty = false; location.href = j.go;
+  }
+  const on = (id: string, f: () => void) => { const e = $(id); if (e) e.onclick = f; };
+  // Steps that remove something ask for a second press on the same button.
+  const twice = (id: string, name: string) => { let armed = false; on(id, () => { if (armed) return void act(name); armed = true; $(id).textContent = "Press again to confirm"; setTimeout(() => { armed = false; $(id).textContent = name === "delete" ? "Delete article" : "Unpublish"; }, 4000); }); };
+  on("#publish", () => act("publish")); on("#submit", () => act("submit")); on("#changes", () => act("changes", { note: val("#note") }));
+  on("#schedule", () => act("schedule", { at: new Date(val("#at")).getTime() })); on("#add-correction", () => act("correction", { note: val("#correction") }));
+  on("#update-live", () => save(true)); on("#recheck", async () => { dirty = true; if (await save()) location.reload(); });
+  twice("#unpublish", "unpublish"); twice("#delete", "delete");
+  on("#focus", () => document.body.classList.toggle("focus"));
+  on("#preview", async () => { if (!st.live) await save(); $<HTMLIFrameElement>("#d-preview iframe").src = `/workspace/preview/${st.id}?t=${Date.now()}`; dialog("#d-preview").showModal(); });
+  on("#history", async () => {
+    if (!st.live) await save();
+    dialog("#d-history").showModal();
+    const list: any[] = await fetch(`/workspace/api/${st.id}/versions`).then((r) => r.json());
+    $("#versions").replaceChildren(...list.map((v) => {
+      const li = document.createElement("li"), b = document.createElement("button"); b.className = "quiet"; b.type = "button"; b.textContent = `${v.at}, ${v.by}: ${v.label}`;
+      b.onclick = () => {
+        const box = $("#v-body"), h = document.createElement("h2"), go = document.createElement("button"), txt = document.createElement("div");
+        h.textContent = v.title || "(No headline)"; go.textContent = "Restore this version"; go.onclick = () => act("restore", { id: v.id });
+        txt.innerHTML = v.body; // Stored bodies have already passed the server's HTML filter.
+        box.replaceChildren(h, ...(st.live ? [] : [go]), txt);
+      };
+      li.append(b); return li;
+    }));
+  });
+  const showCover = (id: number | null) => { cover = id; $("#cover").innerHTML = id ? `<img src="/media/${id}" alt="">` : ""; $("#drop-cover").hidden = !id; touch(); };
+  on("#pick-cover", () => openImages((m) => showCover(m.id))); on("#drop-cover", () => showCover(null));
+
+  /* ---- SEO ---- */
+  function seo() {
+    const title = val("#seo-title") || val("#title"), desc = val("#seo-desc") || val("#dek"), kw = val("#keyword").trim().toLowerCase(), text = editor.getText(), n = text.split(/\s+/).filter(Boolean).length;
+    $("#n-title").textContent = `${[...title].length}/60`; $("#n-desc").textContent = `${[...desc].length}/155`;
+    $("#s-url").textContent = `${location.host} › news › ${val("#slug")}`; $("#s-title").textContent = title || "शीर्षक"; $("#s-desc").textContent = desc || "यहां ख़बर का सार दिखेगा।";
+    const has = (s: string) => s.toLowerCase().includes(kw);
+    const first = text.split("\n").find((p) => p.trim()) ?? "", imgs = [...$("#editor").querySelectorAll("img:not(.ProseMirror-separator)")];
+    const rows: [boolean, string][] = [
+      [[...title].length >= 25 && [...title].length <= 65, "Search title is 25 to 65 characters"], [[...desc].length >= 90 && [...desc].length <= 165, "Description is 90 to 165 characters"],
+      ...(kw ? [[has(title), "Phrase is in the title"], [has(desc), "Phrase is in the description"], [has(first), "Phrase is in the first paragraph"]] as [boolean, string][] : []),
+      [n >= 150, `${n} words written, 150 or more is better`], [n < 300 || $("#editor").querySelector("h2") !== null, "Long articles have headings"],
+      [val("#points").trim().split("\n").filter(Boolean).length >= 2, "At least two key points"], [!!cover, "Has a cover image"], [imgs.every((i) => i.getAttribute("alt")), "Every image has a description"], [/^[a-z0-9-]{8,70}$/.test(val("#slug")) && !val("#slug").startsWith("draft-"), "Address is short and readable"],
+    ];
+    $("#seo-checks").replaceChildren(...rows.map(([ok, t]) => { const li = document.createElement("li"); li.className = ok ? "ok" : "todo"; li.textContent = `${ok ? "Done" : "To do"}: ${t}`; return li; }));
+  }
+  const grow = (t: HTMLTextAreaElement) => { t.style.height = "auto"; t.style.height = `${t.scrollHeight}px`; };
+  for (const id of ["#title", "#dek"]) { const t = $<HTMLTextAreaElement>(id); t.addEventListener("input", () => grow(t)); t.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); id === "#title" ? $("#dek").focus() : editor.commands.focus("start"); } }); document.fonts.ready.then(() => grow(t)); grow(t); }
+  seo(); tools();
+}

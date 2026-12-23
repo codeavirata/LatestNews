@@ -1,0 +1,157 @@
+import { all, audit, now, one, run, settings, type Row } from "../db.ts";
+import { config } from "../config.ts";
+import { cleanHtml, clip, dayKey, fold, parseList, plain, similarity, slugify, unsupportedNumbers } from "./text.ts";
+
+const CARD = `a.id,a.slug,a.title,a.dek,a.category,a.published_at,a.updated_at,a.cover_id,a.author_id,a.is_sample,a.origin,
+ c.name cat_name,c.color cat_color,m.alt cover_alt,m.width cover_w,m.height cover_h,u.name author_name,u.slug author_slug`;
+const FROM = `from articles a join categories c on c.slug=a.category left join media m on m.id=a.cover_id left join users u on u.id=a.author_id`;
+
+export const listPublished = (where = "1=1", args: any[] = [], limit = 20, offset = 0) =>
+  all(`select ${CARD} ${FROM} where a.status='published' and ${where} order by a.published_at desc, a.id desc limit ? offset ?`, ...args, limit, offset);
+export const countPublished = async (where = "1=1", args: any[] = []) =>
+  Number((await one(`select count(*) n from articles a where a.status='published' and ${where}`, ...args))!.n);
+export const fullArticle = (where: string, ...args: any[]) =>
+  one(`select a.*,c.name cat_name,c.color cat_color,m.alt cover_alt,m.credit cover_credit,m.width cover_w,m.height cover_h,
+   u.name author_name,u.slug author_slug,u.bio author_bio,s.title series_title,s.slug series_slug
+   ${FROM} left join series s on s.id=a.series_id where ${where}`, ...args);
+
+/** Reads over the last three days, newer days counting more. */
+export async function trending(limit = 10): Promise<Row[]> {
+  const d = [0, 1, 2].map((n) => dayKey(now() - n * 864e5));
+  const rows = await all(`select ${CARD}, sum(v.count * case v.day when ? then 3 when ? then 2 else 1 end) score ${FROM}
+    join views v on v.article_id=a.id where a.status='published' and v.day in (?,?,?) group by a.id order by score desc, a.published_at desc limit ?`, d[0], d[1], ...d, limit);
+  if (rows.length < limit) {
+    const have = new Set(rows.map((r) => r.id));
+    for (const r of await listPublished("1=1", [], limit * 2)) if (!have.has(r.id) && rows.length < limit) rows.push(r);
+  }
+  return rows;
+}
+
+export async function search(q: string, limit = 20, offset = 0): Promise<Row[]> {
+  const terms = fold(q).match(/[\p{L}\p{M}\p{N}]+/gu)?.slice(0, 8);
+  if (!terms?.length) return [];
+  return all(`select ${CARD} ${FROM} join article_fts f on f.rowid=a.id where a.status='published' and article_fts match ?
+    order by bm25(article_fts,8,4,1,4), a.published_at desc limit ? offset ?`, terms.map((t) => `"${t}"*`).join(" "), limit, offset);
+}
+async function reindex(id: number) {
+  await run("delete from article_fts where rowid=?", id);
+  const a = await one("select title,dek,body,tags from articles where id=?", id);
+  if (a) await run("insert into article_fts(rowid,title,dek,body,tags) values(?,?,?,?,?)", id, fold(a.title), fold(a.dek), fold(plain(a.body)), fold(parseList(a.tags).join(" ")));
+}
+
+export async function uniqueSlug(base: string, ignoreId = 0): Promise<string> {
+  const b = slugify(base);
+  for (let i = 1; ; i++) {
+    const s = i === 1 ? b : `${b}-${i}`;
+    if (!(await one("select 1 from articles where slug=? and id<>?", s, ignoreId))) return s;
+  }
+}
+
+export interface ArticleInput {
+  title: string; dek?: string; body?: string; key_points?: string[]; category: string; series_id?: number | null; author_id?: number | null;
+  cover_id?: number | null; tags?: string[]; seo_title?: string; seo_description?: string; slug?: string; no_ads?: boolean; featured?: boolean;
+}
+const norm = (i: ArticleInput) => ({
+  title: clip(i.title.trim(), 200), dek: (i.dek ?? "").trim().slice(0, 500), body: cleanHtml(i.body ?? ""),
+  key_points: JSON.stringify((i.key_points ?? []).map((s) => s.trim()).filter(Boolean).slice(0, 6)), category: i.category,
+  series_id: i.series_id || null, author_id: i.author_id || null, cover_id: i.cover_id || null,
+  tags: JSON.stringify([...new Set((i.tags ?? []).map((s) => s.trim()).filter(Boolean))].slice(0, 10)),
+  seo_title: (i.seo_title ?? "").trim().slice(0, 120), seo_description: (i.seo_description ?? "").trim().slice(0, 320),
+  no_ads: i.no_ads ? 1 : 0, featured: i.featured ? 1 : 0,
+});
+
+export async function createArticle(i: ArticleInput, extra: { status?: string; origin?: string; cluster_id?: number; is_sample?: number; checks?: object; published_at?: number; user_id?: number | null } = {}): Promise<number> {
+  const a = norm(i), t = now();
+  const r = await run(`insert into articles(slug,title,dek,body,key_points,category,series_id,author_id,cover_id,tags,seo_title,seo_description,no_ads,featured,
+    status,origin,cluster_id,is_sample,checks,created_at,updated_at,published_at) values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+    await uniqueSlug(i.slug || a.title), a.title, a.dek, a.body, a.key_points, a.category, a.series_id, a.author_id, a.cover_id, a.tags, a.seo_title, a.seo_description, a.no_ads, a.featured,
+    extra.status ?? "draft", extra.origin ?? "human", extra.cluster_id ?? null, extra.is_sample ?? 0, JSON.stringify(extra.checks ?? {}), t, extra.published_at ?? t, extra.published_at ?? null);
+  await snapshot(r.id, extra.user_id ?? null, "Created");
+  await reindex(r.id);
+  return r.id;
+}
+
+/** Saves edits. Returns null when someone else saved a newer version first. */
+export async function saveArticle(id: number, i: ArticleInput, version: number, userId: number | null): Promise<number | null> {
+  const a = norm(i);
+  const old = await one("select published_at, slug from articles where id=?", id);
+  if (!old) return null;
+  // The address is fixed once an article has been public, so links keep working.
+  const slug = old.published_at ? old.slug : await uniqueSlug(i.slug || a.title, id);
+  const r = await run(`update articles set slug=?,title=?,dek=?,body=?,key_points=?,category=?,series_id=?,author_id=?,cover_id=?,tags=?,seo_title=?,seo_description=?,no_ads=?,featured=?,
+    version=version+1,updated_at=? where id=? and version=?`,
+    slug, a.title, a.dek, a.body, a.key_points, a.category, a.series_id, a.author_id, a.cover_id, a.tags, a.seo_title, a.seo_description, a.no_ads, a.featured, now(), id, version);
+  if (!r.changes) return null;
+  const last = await one("select id,user_id,created_at,label from versions where article_id=? order by id desc limit 1", id);
+  // Autosaves within ten minutes by one person share one history entry.
+  if (last && last.label === "" && last.user_id === userId && now() - last.created_at < 10 * 60e3) await run("delete from versions where id=?", last.id);
+  await snapshot(id, userId, "");
+  await reindex(id);
+  return version + 1;
+}
+export async function snapshot(id: number, userId: number | null, label: string) {
+  const a = await one("select title,dek,body,key_points,category,tags,seo_title,seo_description,cover_id from articles where id=?", id);
+  await run("insert into versions(article_id,user_id,label,snapshot,created_at) values(?,?,?,?,?)", id, userId, label, JSON.stringify(a), now());
+}
+
+/* ---------- checks ---------- */
+export interface Checks { similarity?: { overlapPct: number; longestRun: number; passage: string; outlet: string }; tooClose?: boolean; numbers?: string[]; flags?: string[]; outlets?: number }
+
+const checkText = (a: { title: string; dek?: string; body?: string }, points: string[]) => [a.title, a.dek ?? "", points.join(". "), plain(a.body ?? "")].join(". ");
+async function compare(clusterId: number, text: string): Promise<Checks> {
+  const s = await settings();
+  const src = (await all("select outlet,title,summary,body from items where cluster_id=?", clusterId)).map((i) => ({ outlet: i.outlet, text: `${i.title}. ${i.summary}. ${i.body}` }));
+  if (!src.length) return {};
+  const sim = similarity(text, src);
+  return {
+    similarity: sim, tooClose: sim.longestRun >= Number(s.similarity_run_words) || sim.overlapPct >= Number(s.similarity_overlap_pct),
+    numbers: unsupportedNumbers(text, src.map((x) => x.text)), outlets: new Set(src.map((x) => x.outlet)).size,
+  };
+}
+export async function runChecks(id: number): Promise<Checks> {
+  const a = await one("select title,dek,body,key_points,cluster_id,checks from articles where id=?", id);
+  if (!a?.cluster_id) return {};
+  const checks: Checks = { ...JSON.parse(a.checks || "{}"), ...(await compare(a.cluster_id, checkText(a as any, parseList(a.key_points)))) };
+  await run("update articles set checks=? where id=?", JSON.stringify(checks), id);
+  return checks;
+}
+/** For edits to a live article, which must pass before they are saved. */
+export async function wouldBlock(id: number, i: ArticleInput): Promise<string[]> {
+  const out: string[] = [];
+  if (!i.title.trim()) out.push("Add a headline.");
+  if (plain(i.body ?? "").length < 200) out.push("The body is too short. Write at least 200 characters.");
+  const a = await one("select cluster_id from articles where id=?", id);
+  if (a?.cluster_id && (await compare(a.cluster_id, checkText(i, i.key_points ?? []))).tooClose) out.push("The wording is too close to a source. Rewrite the marked passage, then try again.");
+  return out;
+}
+
+/** Why an article cannot go live yet. Empty means it can. */
+export async function blockers(id: number): Promise<string[]> {
+  const a = await one("select * from articles where id=?", id);
+  if (!a) return ["The article no longer exists."];
+  const out: string[] = [];
+  if (!a.title.trim()) out.push("Add a headline.");
+  if (plain(a.body).length < 200) out.push("The body is too short. Write at least 200 characters.");
+  if ((await runChecks(id)).tooClose) out.push("The wording is too close to a source. Rewrite the marked passage, then try again.");
+  return out;
+}
+
+export async function publish(id: number, userId: number | null, how = "publish"): Promise<string[]> {
+  const why = await blockers(id);
+  if (why.length) return why;
+  const t = now();
+  await run("update articles set status='published', published_at=coalesce(published_at,?), updated_at=?, publish_at=null, reviewer_id=coalesce(?,reviewer_id), review_note='', version=version+1 where id=?", t, t, userId, id);
+  await snapshot(id, userId, "Published");
+  await reindex(id);
+  await audit(userId, `article.${how}`, `article:${id}`);
+  return [];
+}
+
+export async function publishDue() {
+  for (const a of await all("select id from articles where status='scheduled' and publish_at<=?", now())) {
+    const why = await publish(a.id, null, "scheduled_publish");
+    if (why.length) await run("update articles set status='review', publish_at=null, review_note=? where id=?", "Scheduled publish stopped: " + why.join(" "), a.id);
+  }
+}
+
+export const articleUrl = (a: Row) => `${config.siteUrl}/news/${a.slug}`;

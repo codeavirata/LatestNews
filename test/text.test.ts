@@ -1,0 +1,42 @@
+import "./setup.ts";
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { cleanHtml, fold, similarity, slugify, unsupportedNumbers } from "../src/lib/text.ts";
+import { extractArticle, parseFeed } from "../src/agent/feeds.ts";
+import { parseRobots, robotsAllows } from "../src/agent/fetch.ts";
+
+test("Hindi headlines become readable addresses", () => {
+  assert.equal(slugify("दिल्ली में बारिश"), "dilli-men-barish");
+  assert.equal(slugify("ज़मीन 2026"), "zamin-2026");
+  assert.equal(slugify("!!!"), "khabar");
+});
+test("spelling variants compare equal", () => {
+  assert.equal(fold("हिन्दी"), fold("हिंदी")); assert.equal(fold("ज़रूरी"), fold("जरूरी")); assert.equal(fold("२०२६"), "2026");
+});
+test("unsafe HTML never survives", () => {
+  const h = cleanHtml(`<p onclick="x()">ठीक<script>alert(1)</script></p><a href="javascript:alert(1)">x</a><img src="https://other.site/a.jpg"><img src="/media/3" onerror="x">`);
+  assert.ok(!/script|onclick|onerror|javascript|other\.site/.test(h)); assert.ok(h.includes('src="/media/3"'));
+});
+test("copied wording is caught, fresh wording is not", () => {
+  const src = [{ outlet: "क", text: "मुख्यमंत्री ने सोमवार को राजधानी में नए अस्पताल का उद्घाटन किया और कहा कि इससे लाखों लोगों को फायदा होगा" }];
+  assert.ok(similarity("मुख्यमंत्री ने सोमवार को राजधानी में नए अस्पताल का उद्घाटन किया और कहा कि इससे लाखों को राहत मिलेगी", src).longestRun >= 9);
+  assert.ok(similarity("राजधानी को सोमवार को एक नया अस्पताल मिला। उद्घाटन मुख्यमंत्री ने किया।", src).longestRun < 6);
+});
+test("numbers missing from every report are listed", () => {
+  assert.deepEqual(unsupportedNumbers("हादसे में 12 घायल, 3 गंभीर, लागत 1,200 करोड़", ["१२ लोग घायल", "1200 करोड़"]), ["3"]);
+});
+test("RSS and Atom feeds are read", () => {
+  const rss = parseFeed(`<?xml version="1.0"?><rss><channel><item><title><![CDATA[पहली &amp; ख़बर]]></title><link>https://a.in/1</link><description>&lt;p&gt;सार&lt;/p&gt;</description><pubDate>Wed, 23 Dec 2026 10:00:00 IST</pubDate></item></channel></rss>`, Date.parse("2027-01-01"));
+  assert.deepEqual([rss[0].title, rss[0].summary, rss[0].url], ["पहली & ख़बर", "सार", "https://a.in/1"]);
+  assert.equal(new Date(rss[0].published).toISOString(), "2026-12-23T04:30:00.000Z");
+  assert.equal(parseFeed(`<feed><entry><title>दो</title><link rel="alternate" href="https://a.in/2"/><updated>2026-01-01T00:00:00Z</updated></entry></feed>`)[0].url, "https://a.in/2");
+  assert.throws(() => parseFeed("<html><body>blocked</body></html>"));
+});
+test("robots.txt rules are followed", () => {
+  const r = parseRobots("User-agent: *\nDisallow: /private\nAllow: /private/ok\nDisallow: /*.pdf$\n\nUser-agent: Other\nDisallow: /");
+  assert.equal(robotsAllows(r, "/news"), true); assert.equal(robotsAllows(r, "/private/x"), false); assert.equal(robotsAllows(r, "/private/ok"), true); assert.equal(robotsAllows(r, "/a.pdf"), false); assert.equal(robotsAllows(r, "/a.pdf?x"), true);
+  assert.equal(robotsAllows(parseRobots("User-agent: *\nAllow: /\n\nUser-agent: HindiNewsDeskBot\nDisallow: /"), "/x"), false);
+});
+test("paid pages are not read", () => {
+  assert.deepEqual(extractArticle(`<script type="application/ld+json">{"@type":"NewsArticle","isAccessibleForFree":false,"articleBody":"${"क".repeat(500)}"}</script>`), { text: "", paywalled: true });
+});

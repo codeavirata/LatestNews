@@ -1,0 +1,90 @@
+import { Hono } from "hono";
+import { config } from "../config.ts";
+import { all, categories, now, settings } from "../db.ts";
+import { clip, escapeHtml as x, plain } from "../lib/text.ts";
+import type { Env } from "../types.ts";
+
+export const seo = new Hono<Env>();
+const U = config.siteUrl;
+const xml = (c: any, body: string) => c.body(`<?xml version="1.0" encoding="UTF-8"?>\n${body}`, 200, { "content-type": "application/xml; charset=utf-8", "cache-control": "public, max-age=300" });
+const iso = (t: number) => new Date(t).toISOString();
+
+seo.get("/robots.txt", (c) => c.text(`User-agent: *
+Allow: /
+Disallow: /account
+Disallow: /admin
+Disallow: /api/
+Disallow: /auth/
+Disallow: /login
+Disallow: /signup
+Disallow: /search
+Disallow: /workspace
+
+Sitemap: ${U}/sitemap.xml
+Sitemap: ${U}/news-sitemap.xml
+`));
+
+seo.get("/ads.txt", async (c) => {
+  const s = await settings();
+  if (!/^ca-pub-\d{16}$/.test(s.ads_publisher)) return c.text("", 404);
+  return c.text(`google.com, ${s.ads_publisher.replace(/^ca-/, "")}, DIRECT, f08c47fec0942fa0\n`);
+});
+
+const LIVE = "from articles a join categories c on c.slug=a.category where a.status='published' and a.is_sample=0";
+seo.get("/sitemap.xml", async (c) => {
+  const rows = await all(`select a.slug,a.updated_at,a.cover_id ${LIVE} order by a.published_at desc limit 45000`);
+  const authors = await all("select distinct u.slug from users u join articles a on a.author_id=u.id where a.status='published'");
+  const series = await all("select distinct s.slug from series s join articles a on a.series_id=s.id where a.status='published'");
+  const pages = ["/", "/latest", "/trending", ...(await categories()).map((k) => `/${k.slug}`), ...series.map((s) => `/series/${s.slug}`), ...authors.map((s) => `/author/${s.slug}`), "/about", "/contact", "/editorial-policy", "/corrections", "/privacy", "/terms"];
+  return xml(c, `<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">
+${pages.map((p) => `<url><loc>${U}${p}</loc></url>`).join("\n")}
+${rows.map((r) => `<url><loc>${U}/news/${r.slug}</loc><lastmod>${iso(r.updated_at)}</lastmod>${r.cover_id ? `<image:image><image:loc>${U}/media/${r.cover_id}</image:loc></image:image>` : ""}</url>`).join("\n")}
+</urlset>`);
+});
+
+/** Google News reads only articles from the last two days here. */
+seo.get("/news-sitemap.xml", async (c) => {
+  const s = await settings();
+  const rows = await all(`select a.slug,a.title,a.published_at ${LIVE} and a.published_at>? order by a.published_at desc limit 1000`, now() - 2 * 864e5);
+  return xml(c, `<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:news="http://www.google.com/schemas/sitemap-news/0.9">
+${rows.map((r) => `<url><loc>${U}/news/${r.slug}</loc><news:news><news:publication><news:name>${x(s.site_name)}</news:name><news:language>hi</news:language></news:publication><news:publication_date>${iso(r.published_at)}</news:publication_date><news:title>${x(r.title)}</news:title></news:news></url>`).join("\n")}
+</urlset>`);
+});
+
+async function rss(c: any, path: string, title: string, where = "", args: any[] = []) {
+  const s = await settings();
+  const rows = await all(`select a.slug,a.title,a.dek,a.body,a.published_at,c.name cat ${LIVE} ${where} order by a.published_at desc limit 30`, ...args);
+  return c.body(`<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom"><channel><title>${x(title)}</title><link>${U}</link><description>${x(s.site_description)}</description><language>hi-IN</language>
+<atom:link href="${U}${path}" rel="self" type="application/rss+xml"/>
+${rows.map((r) => `<item><title>${x(r.title)}</title><link>${U}/news/${r.slug}</link><guid isPermaLink="true">${U}/news/${r.slug}</guid><category>${x(r.cat)}</category><pubDate>${new Date(r.published_at).toUTCString()}</pubDate><description>${x(r.dek || clip(plain(r.body), 200))}</description></item>`).join("\n")}
+</channel></rss>`, 200, { "content-type": "application/rss+xml; charset=utf-8", "cache-control": "public, max-age=300" });
+}
+seo.get("/rss.xml", async (c) => rss(c, "/rss.xml", (await settings()).site_name));
+seo.get("/rss/:cat{[a-z]+\\.xml}", async (c) => {
+  const slug = c.req.param("cat").replace(".xml", ""), cat = (await categories()).find((k) => k.slug === slug);
+  return cat ? rss(c, `/rss/${slug}.xml`, `${(await settings()).site_name}: ${cat.name}`, "and a.category=?", [slug]) : c.notFound();
+});
+
+seo.get("/llms.txt", async (c) => {
+  const s = await settings();
+  const rows = await all(`select a.slug,a.title,a.dek ${LIVE} order by a.published_at desc limit 30`);
+  return c.text(`# ${s.site_name} (${s.site_name_en})
+
+> ${s.site_description}
+
+Language: Hindi (hi-IN). Reading is free and needs no account. Many articles are drafted with AI from facts reported by several news outlets; the editorial policy explains how. Corrections are listed on their own page.
+
+## Sections
+${(await categories()).map((k) => `- [${k.name}](${U}/${k.slug}): ${k.blurb}`).join("\n")}
+
+## Latest articles
+${rows.map((r) => `- [${r.title}](${U}/news/${r.slug})${r.dek ? `: ${r.dek}` : ""}`).join("\n") || "- None yet"}
+
+## About
+- [Editorial policy](${U}/editorial-policy)
+- [Corrections](${U}/corrections)
+- [About](${U}/about)
+- [RSS feed](${U}/rss.xml)
+`);
+});
