@@ -7,6 +7,8 @@ import { parseList, slugify } from "../lib/text.ts";
 import { articlePage } from "./public.tsx";
 import { asset } from "../views/layout.tsx";
 import { Desk, Field, STATUS, when } from "../views/admin-layout.tsx";
+import { Pick } from "../views/form.tsx";
+import { page } from "../views/render.ts";
 
 export const workspace = new Hono<Env>();
 workspace.use("/workspace/*", requireRole("writer"));
@@ -28,14 +30,13 @@ workspace.get("/workspace", async (c) => {
   const rows = await all(`select a.id,a.title,a.status,a.origin,a.updated_at,a.publish_at,a.is_sample,a.checks,c.name cat,u.name author from articles a join categories c on c.slug=a.category left join users u on u.id=a.author_id where ${where.join(" and ")} order by a.updated_at desc limit 100`, ...args);
   const counts = Object.fromEntries((await all(`select status,count(*) n from articles ${atLeast(u, "editor") ? "" : "where author_id=" + Number(u.id)} group by status`)).map((r) => [r.status, r.n]));
   const s = await settings();
-  return c.html(
-    <Desk title={st === "review" ? "Review" : "Articles"} path={st === "review" ? "/workspace?status=review" : "/workspace"} user={u} actions={<form method="post" action="/workspace/new"><button>New article</button></form>}>
-      <div class="bar"><nav class="tabs"><a href="/workspace" aria-current={!st ? "page" : undefined}>All</a>{Object.entries(STATUS).map(([k, v]) => <a href={`/workspace?status=${k}`} aria-current={st === k ? "page" : undefined}>{v} <span class="soft">{counts[k] ?? 0}</span></a>)}</nav>
-        <form><input type="search" name="q" value={q} placeholder="Find by headline" aria-label="Find by headline" />{st && <input type="hidden" name="status" value={st} />}</form></div>
-      {rows.length ? <div class="scroll"><table><thead><tr><th>Headline</th><th>Status</th><th>Section</th><th>By</th><th>Changed</th></tr></thead><tbody>
+  return page(c, <Desk title={st === "review" ? "Review" : "Articles"} path={st === "review" ? "/workspace?status=review" : "/workspace"} user={u} actions={<form method="post" action="/workspace/new"><button>New article</button></form>}>
+      <div className="bar"><nav className="tabs"><a href="/workspace" aria-current={!st ? "page" : undefined}>All</a>{Object.entries(STATUS).map(([k, v]) => <a href={`/workspace?status=${k}`} aria-current={st === k ? "page" : undefined}>{v} <span className="soft">{counts[k] ?? 0}</span></a>)}</nav>
+        <form><input type="search" name="q" defaultValue={q} placeholder="Find by headline" aria-label="Find by headline" />{st && <input type="hidden" name="status" value={st} />}</form></div>
+      {rows.length ? <div className="scroll"><table><thead><tr><th>Headline</th><th>Status</th><th>Section</th><th>By</th><th>Changed</th></tr></thead><tbody>
         {rows.map((a) => { const k = JSON.parse(a.checks || "{}"); return <tr>
-          <td lang="hi"><a href={`/workspace/edit/${a.id}`}><b>{a.title || "(No headline)"}</b></a>{a.is_sample ? <span class="chip">Sample</span> : null}{k.tooClose && <span class="chip bad">Too close to a source</span>}{k.numbers?.length > 0 && <span class="chip warn">Check numbers</span>}</td>
-          <td>{STATUS[a.status]}{a.status === "scheduled" && <span class="soft"> {when(a.publish_at)}</span>}</td><td lang="hi">{a.cat}</td><td>{a.origin === "ai" ? "AI draft" : a.author ?? s.desk_name}</td><td>{when(a.updated_at)}</td></tr>; })}
+          <td lang="hi"><a href={`/workspace/edit/${a.id}`}><b>{a.title || "(No headline)"}</b></a>{a.is_sample ? <span className="chip">Sample</span> : null}{k.tooClose && <span className="chip bad">Too close to a source</span>}{k.numbers?.length > 0 && <span className="chip warn">Check numbers</span>}</td>
+          <td>{STATUS[a.status]}{a.status === "scheduled" && <span className="soft"> {when(a.publish_at)}</span>}</td><td lang="hi">{a.cat}</td><td>{a.origin === "ai" ? "AI draft" : a.author ?? s.desk_name}</td><td>{when(a.updated_at)}</td></tr>; })}
       </tbody></table></div> : <p>{st === "review" ? "Nothing is waiting for review." : "No articles here yet."}</p>}
     </Desk>,
   );
@@ -56,81 +57,80 @@ workspace.get("/workspace/edit/:id", async (c) => {
   const k = a.cluster_id ? await runChecks(a.id) : {} as any;
   const extra = JSON.parse(a.checks || "{}");
   const state = { id: a.id, version: a.version, status: a.status, body: a.body, live: a.status === "published", cover: a.cover_id };
-  return c.html(
-    <Desk title="Edit article" path="/workspace" user={u} wide actions={<>
-      <span id="saved" role="status" class="soft">{STATUS[a.status]}</span>
-      <button type="button" class="quiet" id="focus">Focus</button><button type="button" class="quiet" id="history">History</button><button type="button" class="quiet" id="preview">Mobile preview</button>
-      {a.status === "published" ? <><a class="button quiet" href={`/news/${a.slug}`} target="_blank">View</a><button type="button" id="update-live">Update live article</button></>
+  return page(c, <Desk title="Edit article" path="/workspace" user={u} wide actions={<>
+      <span id="saved" role="status" className="soft">{STATUS[a.status]}</span>
+      <button type="button" className="quiet" id="focus">Focus</button><button type="button" className="quiet" id="history">History</button><button type="button" className="quiet" id="preview">Mobile preview</button>
+      {a.status === "published" ? <><a className="button quiet" href={`/news/${a.slug}`} target="_blank">View</a><button type="button" id="update-live">Update live article</button></>
         : editor ? <button type="button" id="publish">Publish</button> : a.status === "review" ? <span>Waiting for review</span> : <button type="button" id="submit">Send for review</button>}
     </>}>
-      {a.review_note && <p class="msg"><b>Note from review:</b> {a.review_note}</p>}
-      <div class="composer" id="composer" data-state={JSON.stringify(state)}>
-        <section class="write" lang="hi">
-          <textarea id="title" rows={1} placeholder="शीर्षक" aria-label="Headline">{a.title}</textarea>
-          <textarea id="dek" rows={1} placeholder="एक पंक्ति में ख़बर का सार" aria-label="Summary line">{a.dek}</textarea>
-          <div class="tools" role="toolbar" aria-label="Formatting" lang="en">
+      {a.review_note && <p className="msg"><b>Note from review:</b> {a.review_note}</p>}
+      <div className="composer" id="composer" data-state={JSON.stringify(state)}>
+        <section className="write" lang="hi">
+          <textarea id="title" rows={1} placeholder="शीर्षक" aria-label="Headline" defaultValue={a.title} />
+          <textarea id="dek" rows={1} placeholder="एक पंक्ति में ख़बर का सार" aria-label="Summary line" defaultValue={a.dek} />
+          <div className="tools" role="toolbar" aria-label="Formatting" lang="en">
             {[["undo", "Undo"], ["redo", "Redo"], ["bold", "Bold"], ["italic", "Italic"], ["h2", "Heading"], ["h3", "Subheading"], ["ul", "List"], ["quote", "Quote"], ["link", "Link"], ["image", "Image"]].map(([d, l]) => <button type="button" data-cmd={d}>{l}</button>)}
           </div>
           <div id="editor"></div>
         </section>
-        <aside class="panel">
+        <aside className="panel">
           {items.length > 0 && <details open><summary>Sources and checks</summary>
-            <p class="soft">For editors only. Compare the facts with these reports.</p>
-            <ul class="plain" lang="hi">{items.map((i) => <li><a href={i.url} target="_blank" rel="noopener noreferrer"><b>{i.outlet}</b> {i.title}</a></li>)}</ul>
-            {k.similarity && <p class={k.tooClose ? "bad" : "good"}>{k.tooClose ? "Too close to a source. Publishing is blocked." : "Wording is different enough from every source."}<br /><span class="soft">Longest matching run: {k.similarity.longestRun} words. Overlap: {k.similarity.overlapPct}%.</span></p>}
-            {k.tooClose && <blockquote lang="hi">{k.similarity.passage}<br /><span class="soft">{k.similarity.outlet}</span></blockquote>}
-            {k.numbers?.length > 0 && <p class="warn">These numbers are in no report: {k.numbers.join(", ")}. Check each one.</p>}
-            {extra.flags?.length > 0 && <p class="warn">Sensitive subject: {extra.flags.join(", ").replace(/_/g, " ")}.</p>}
+            <p className="soft">For editors only. Compare the facts with these reports.</p>
+            <ul className="plain" lang="hi">{items.map((i) => <li><a href={i.url} target="_blank" rel="noopener noreferrer"><b>{i.outlet}</b> {i.title}</a></li>)}</ul>
+            {k.similarity && <p className={k.tooClose ? "bad" : "good"}>{k.tooClose ? "Too close to a source. Publishing is blocked." : "Wording is different enough from every source."}<br /><span className="soft">Longest matching run: {k.similarity.longestRun} words. Overlap: {k.similarity.overlapPct}%.</span></p>}
+            {k.tooClose && <blockquote lang="hi">{k.similarity.passage}<br /><span className="soft">{k.similarity.outlet}</span></blockquote>}
+            {k.numbers?.length > 0 && <p className="warn">These numbers are in no report: {k.numbers.join(", ")}. Check each one.</p>}
+            {extra.flags?.length > 0 && <p className="warn">Sensitive subject: {extra.flags.join(", ").replace(/_/g, " ")}.</p>}
             {extra.disagreements?.length > 0 && <><p><b>Reports disagree on</b></p><ul lang="hi">{extra.disagreements.map((d: string) => <li>{d}</li>)}</ul></>}
             {extra.single?.length > 0 && <><p><b>Left out, only one outlet reported it</b></p><ul lang="hi">{extra.single.map((d: string) => <li>{d}</li>)}</ul></>}
-            <button type="button" class="quiet" id="recheck">Save and check again</button>
+            <button type="button" className="quiet" id="recheck">Save and check again</button>
           </details>}
           <details open><summary>Article</summary>
-            <div class="field"><label for="category">Section</label><select id="category" lang="hi">{cats.map((x) => <option value={x.slug} selected={x.slug === a.category}>{x.name}</option>)}</select></div>
-            {editor && (a.origin === "ai" ? <p class="soft">Byline: the news desk. AI drafts do not carry a person's name.</p> : <div class="field"><label for="author">Byline</label><select id="author"><option value="">News desk</option>{people.map((x) => <option value={x.id} selected={x.id === a.author_id}>{x.name}</option>)}</select></div>)}
-            <div class="field"><label for="series">Series</label><select id="series" lang="hi"><option value="">None</option>{series.map((x) => <option value={x.id} selected={x.id === a.series_id}>{x.title}</option>)}</select></div>
-            <div class="field"><label for="tags">Tags, separated by commas</label><input id="tags" lang="hi" value={parseList(a.tags).join(", ")} /></div>
-            <div class="field"><label for="points">Key points, one per line</label><textarea id="points" lang="hi" rows={4}>{parseList(a.key_points).join("\n")}</textarea></div>
-            <div class="field"><span class="label">Cover image</span><div id="cover">{a.cover_id ? <img src={`/media/${a.cover_id}`} alt="" /> : null}</div><button type="button" class="quiet" id="pick-cover">Choose cover</button> <button type="button" class="quiet" id="drop-cover" hidden={!a.cover_id}>Remove</button></div>
-            {editor && <><label class="toggle"><input type="checkbox" id="featured" checked={!!a.featured} /><span>Lead story on the home page</span></label><label class="toggle"><input type="checkbox" id="no-ads" checked={!!a.no_ads} /><span>No ads on this article</span></label></>}
+            <Pick id="category" label="Section" lang="hi" value={a.category} options={cats.map((x) => [x.slug, x.name])} />
+            {editor && (a.origin === "ai" ? <p className="soft">Byline: the news desk. AI drafts do not carry a person's name.</p> : <Pick id="author" label="Byline" value={a.author_id} options={[["", "News desk"], ...people.map((x): [number, string] => [x.id, x.name])]} />)}
+            <Pick id="series" label="Series" lang="hi" value={a.series_id} options={[["", "None"], ...series.map((x): [number, string] => [x.id, x.title])]} />
+            <div className="field"><label htmlFor="tags">Tags, separated by commas</label><input id="tags" lang="hi" defaultValue={parseList(a.tags).join(", ")} /></div>
+            <div className="field"><label htmlFor="points">Key points, one per line</label><textarea id="points" lang="hi" rows={4} defaultValue={parseList(a.key_points).join("\n")} /></div>
+            <div className="field"><span className="label">Cover image</span><div id="cover">{a.cover_id ? <img src={`/media/${a.cover_id}`} alt="" /> : null}</div><button type="button" className="quiet" id="pick-cover">Choose cover</button> <button type="button" className="quiet" id="drop-cover" hidden={!a.cover_id}>Remove</button></div>
+            {editor && <><label className="toggle"><input type="checkbox" id="featured" defaultChecked={!!a.featured} /><span>Lead story on the home page</span></label><label className="toggle"><input type="checkbox" id="no-ads" defaultChecked={!!a.no_ads} /><span>No ads on this article</span></label></>}
           </details>
           <details open><summary>SEO</summary>
-            <div class="field"><label for="keyword">Main search phrase</label><input id="keyword" lang="hi" /><span class="soft">Used only for the checks below.</span></div>
-            <div class="field"><label for="seo-title">Search title <output id="n-title"></output></label><input id="seo-title" lang="hi" value={a.seo_title} /></div>
-            <div class="field"><label for="seo-desc">Search description <output id="n-desc"></output></label><textarea id="seo-desc" lang="hi" rows={3}>{a.seo_description}</textarea></div>
-            <div class="field"><label for="slug">Address</label><input id="slug" value={a.slug} disabled={!!a.published_at} /><span class="soft">{a.published_at ? "Fixed after first publishing, so links keep working." : "Short English words joined by hyphens."}</span></div>
-            <div class="serp" lang="hi"><span id="s-url"></span><b id="s-title"></b><span id="s-desc"></span></div>
-            <ul id="seo-checks" class="plain"></ul>
+            <div className="field"><label htmlFor="keyword">Main search phrase</label><input id="keyword" lang="hi" /><span className="soft">Used only for the checks below.</span></div>
+            <div className="field"><label htmlFor="seo-title">Search title <output id="n-title"></output></label><input id="seo-title" lang="hi" defaultValue={a.seo_title} /></div>
+            <div className="field"><label htmlFor="seo-desc">Search description <output id="n-desc"></output></label><textarea id="seo-desc" lang="hi" rows={3} defaultValue={a.seo_description} /></div>
+            <div className="field"><label htmlFor="slug">Address</label><input id="slug" defaultValue={a.slug} disabled={!!a.published_at} /><span className="soft">{a.published_at ? "Fixed after first publishing, so links keep working." : "Short English words joined by hyphens."}</span></div>
+            <div className="serp" lang="hi"><span id="s-url"></span><b id="s-title"></b><span id="s-desc"></span></div>
+            <ul id="seo-checks" className="plain"></ul>
           </details>
           {editor && a.status !== "published" && <details><summary>Review options</summary>
-            <div class="field"><label for="at">Publish later (your device's time)</label><input id="at" type="datetime-local" /></div><button type="button" class="quiet" id="schedule">Schedule</button>
-            {a.origin === "human" && <><div class="field"><label for="note">Note to the writer</label><textarea id="note" rows={3}></textarea></div><button type="button" class="quiet" id="changes">Ask for changes</button></>}
+            <div className="field"><label htmlFor="at">Publish later (your device's time)</label><input id="at" type="datetime-local" /></div><button type="button" className="quiet" id="schedule">Schedule</button>
+            {a.origin === "human" && <><div className="field"><label htmlFor="note">Note to the writer</label><textarea id="note" rows={3}></textarea></div><button type="button" className="quiet" id="changes">Ask for changes</button></>}
           </details>}
           {editor && a.status === "published" && <details><summary>Corrections</summary>
-            <div class="field"><label for="correction">What was wrong and what changed (readers see this)</label><textarea id="correction" lang="hi" rows={3}></textarea></div><button type="button" class="quiet" id="add-correction">Add correction</button>
-            <hr /><button type="button" class="quiet" id="unpublish">Unpublish</button></details>}
-          {(editor || a.status === "draft") && a.status !== "published" && <details><summary>Delete</summary><p class="soft">Removes the article and its history for good.</p><button type="button" class="quiet danger" id="delete">Delete article</button></details>}
+            <div className="field"><label htmlFor="correction">What was wrong and what changed (readers see this)</label><textarea id="correction" lang="hi" rows={3}></textarea></div><button type="button" className="quiet" id="add-correction">Add correction</button>
+            <hr /><button type="button" className="quiet" id="unpublish">Unpublish</button></details>}
+          {(editor || a.status === "draft") && a.status !== "published" && <details><summary>Delete</summary><p className="soft">Removes the article and its history for good.</p><button type="button" className="quiet danger" id="delete">Delete article</button></details>}
         </aside>
       </div>
-      <dialog id="d-preview" class="phone"><form method="dialog"><button class="quiet">Close</button></form><iframe title="Mobile preview"></iframe></dialog>
-      <dialog id="d-history"><form method="dialog"><h2>History</h2><button class="quiet">Close</button></form><div class="hist"><ul class="plain" id="versions"></ul><div id="v-body" lang="hi"><p class="soft">Choose a version to read it.</p></div></div></dialog>
+      <dialog id="d-preview" className="phone"><form method="dialog"><button className="quiet">Close</button></form><iframe title="Mobile preview"></iframe></dialog>
+      <dialog id="d-history"><form method="dialog"><h2>History</h2><button className="quiet">Close</button></form><div className="hist"><ul className="plain" id="versions"></ul><div id="v-body" lang="hi"><p className="soft">Choose a version to read it.</p></div></div></dialog>
       <ImageDialog />
       <script src={asset("/js/editor.js")} defer></script>
     </Desk>,
   );
 });
 const ImageDialog = () => (
-  <dialog id="d-image"><form method="dialog"><h2>Image</h2><button class="quiet">Close</button></form>
-    <div id="img-pick"><label class="drop">Choose a photo from this device<input type="file" id="img-file" accept="image/jpeg,image/png,image/webp" /></label><div id="img-lib" class="lib"></div></div>
+  <dialog id="d-image"><form method="dialog"><h2>Image</h2><button className="quiet">Close</button></form>
+    <div id="img-pick"><label className="drop">Choose a photo from this device<input type="file" id="img-file" accept="image/jpeg,image/png,image/webp" /></label><div id="img-lib" className="lib"></div></div>
     <div id="img-edit" hidden>
       <canvas id="img-canvas"></canvas>
-      <div class="tools"><button type="button" data-img="undo">Undo</button><button type="button" data-img="rotate">Rotate</button><button type="button" data-img="flip">Flip</button>
+      <div className="tools"><button type="button" data-img="undo">Undo</button><button type="button" data-img="rotate">Rotate</button><button type="button" data-img="flip">Flip</button>
         <select id="img-ratio" aria-label="Crop"><option value="">Original shape</option><option value="1.7778">Crop 16:9</option><option value="1.3333">Crop 4:3</option><option value="1">Crop square</option></select>
-        <label>Position <input type="range" id="img-pos" min="0" max="100" value="50" /></label><label>Brightness <input type="range" id="img-bright" min="60" max="140" value="100" /></label><label>Contrast <input type="range" id="img-contrast" min="60" max="140" value="100" /></label></div>
-      <div class="field"><label for="img-alt">What the photo shows (for blind readers and search)</label><input id="img-alt" lang="hi" required /></div>
-      <div class="field"><label for="img-credit">Credit</label><input id="img-credit" lang="hi" placeholder="फ़ोटो: नाम या संस्था" required /></div>
-      <label class="toggle"><input type="checkbox" id="img-rights" /><span>We may use this photo. It was not taken from another news site.</span></label>
-      <p><button type="button" id="img-save">Upload image</button> <button type="button" class="quiet" id="img-back">Back</button> <span id="img-err" class="bad" role="alert"></span></p>
+        <label>Position <input type="range" id="img-pos" min="0" max="100" defaultValue="50" /></label><label>Brightness <input type="range" id="img-bright" min="60" max="140" defaultValue="100" /></label><label>Contrast <input type="range" id="img-contrast" min="60" max="140" defaultValue="100" /></label></div>
+      <div className="field"><label htmlFor="img-alt">What the photo shows (for blind readers and search)</label><input id="img-alt" lang="hi" required /></div>
+      <div className="field"><label htmlFor="img-credit">Credit</label><input id="img-credit" lang="hi" placeholder="फ़ोटो: नाम या संस्था" required /></div>
+      <label className="toggle"><input type="checkbox" id="img-rights" /><span>We may use this photo. It was not taken from another news site.</span></label>
+      <p><button type="button" id="img-save">Upload image</button> <button type="button" className="quiet" id="img-back">Back</button> <span id="img-err" className="bad" role="alert"></span></p>
     </div>
   </dialog>
 );
@@ -237,10 +237,9 @@ workspace.post("/workspace/media", async (c) => {
 workspace.get("/workspace/media", async (c) => {
   const u = c.get("user")!;
   const rows = await all("select m.id,m.alt,m.credit,m.width,m.height,m.size,(select count(*) from articles a where a.cover_id=m.id or a.body like '%/media/'||m.id||'\"%') used from media m order by m.id desc limit 200");
-  return c.html(
-    <Desk title="Media" path="/workspace/media" user={u} actions={<button type="button" id="upload">Upload image</button>} err={c.req.query("used") ? "This image is used in an article. Remove it there first." : undefined}>
-      {rows.length ? <div class="lib big">{rows.map((m) => <figure><img src={`/media/${m.id}`} alt={m.alt} loading="lazy" /><figcaption lang="hi">{m.alt}<br /><span class="soft">{m.credit}. {m.width}×{m.height}, {Math.round(m.size / 1024)} KB. {m.used ? `Used in ${m.used}` : "Not used"}</span>
-        {atLeast(u, "editor") && !m.used && <form method="post" action={`/workspace/media/${m.id}/delete`} lang="en"><button class="quiet danger">Delete</button></form>}</figcaption></figure>)}</div> : <p>No images yet. Upload photos you took or have the right to use.</p>}
+  return page(c, <Desk title="Media" path="/workspace/media" user={u} actions={<button type="button" id="upload">Upload image</button>} err={c.req.query("used") ? "This image is used in an article. Remove it there first." : undefined}>
+      {rows.length ? <div className="lib big">{rows.map((m) => <figure><img src={`/media/${m.id}`} alt={m.alt} loading="lazy" /><figcaption lang="hi">{m.alt}<br /><span className="soft">{m.credit}. {m.width}×{m.height}, {Math.round(m.size / 1024)} KB. {m.used ? `Used in ${m.used}` : "Not used"}</span>
+        {atLeast(u, "editor") && !m.used && <form method="post" action={`/workspace/media/${m.id}/delete`} lang="en"><button className="quiet danger">Delete</button></form>}</figcaption></figure>)}</div> : <p>No images yet. Upload photos you took or have the right to use.</p>}
       <ImageDialog /><script src={asset("/js/editor.js")} defer></script>
     </Desk>,
   );
@@ -256,10 +255,9 @@ workspace.post("/workspace/media/:id/delete", requireRole("editor"), async (c) =
 workspace.use("/workspace/series/*", requireRole("editor"));
 workspace.get("/workspace/series", requireRole("editor"), async (c) => {
   const rows = await all("select s.*,(select count(*) from articles a where a.series_id=s.id) n from series s order by s.id desc");
-  return c.html(
-    <Desk title="Series" path="/workspace/series" user={c.get("user")!}>
-      {rows.map((s) => <form class="card" method="post" action="/workspace/series"><input type="hidden" name="id" value={s.id} /><Field label="Title" name={`title`} value={s.title} required lang="hi" /><Field label="What it covers" name="description" value={s.description} lang="hi" /><p class="soft">{s.n} articles. Address: /series/{s.slug}</p><button class="quiet">Save</button></form>)}
-      <form class="card" method="post" action="/workspace/series"><h2>New series</h2><Field label="Title" name="title" required lang="hi" /><Field label="What it covers" name="description" lang="hi" /><button>Create series</button></form>
+  return page(c, <Desk title="Series" path="/workspace/series" user={c.get("user")!}>
+      {rows.map((s) => <form className="card" method="post" action="/workspace/series"><input type="hidden" name="id" value={s.id} /><Field label="Title" name={`title`} value={s.title} required lang="hi" /><Field label="What it covers" name="description" value={s.description} lang="hi" /><p className="soft">{s.n} articles. Address: /series/{s.slug}</p><button className="quiet">Save</button></form>)}
+      <form className="card" method="post" action="/workspace/series"><h2>New series</h2><Field label="Title" name="title" required lang="hi" /><Field label="What it covers" name="description" lang="hi" /><button>Create series</button></form>
     </Desk>,
   );
 });

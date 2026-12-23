@@ -1,6 +1,13 @@
+import { Fragment } from "react";
 import { Hono, type Context } from "hono";
-import { raw } from "hono/html";
-import type { FC } from "hono/jsx";
+import { Badge } from "@astryxdesign/core/Badge";
+import { Banner } from "@astryxdesign/core/Banner";
+import { Button } from "@astryxdesign/core/Button";
+import { Card as Surface } from "@astryxdesign/core/Card";
+import { EmptyState } from "@astryxdesign/core/EmptyState";
+import { Heading as H } from "@astryxdesign/core/Heading";
+import { Text } from "@astryxdesign/core/Text";
+import { Token } from "@astryxdesign/core/Token";
 import { all, categories, now, one, run, settings, type Row } from "../db.ts";
 import { config } from "../config.ts";
 import type { Env } from "../types.ts";
@@ -8,7 +15,10 @@ import { countPublished, fullArticle, listPublished, search, trending } from "..
 import { clientIp, limited, token, validEmail } from "../lib/auth.ts";
 import { mailLayout, sendMail } from "../lib/email.ts";
 import { clip, dateTimeHi, dayKey, parseList, plain, readMinutes, words } from "../lib/text.ts";
-import { Ad, Card, Cover, Heading, Page, Pager, Time } from "../views/layout.tsx";
+import { Area, Field, Pick, Submit, Trap } from "../views/form.tsx";
+import { Icon } from "../views/icons.tsx";
+import { Ad, Card, Cover, Heading, Page, Pager, Raw, Time } from "../views/layout.tsx";
+import { page } from "../views/render.ts";
 import { breadcrumbs, itemList, newsArticle, organization, person, website } from "../views/schema.ts";
 
 export const pub = new Hono<Env>();
@@ -24,56 +34,55 @@ pub.get("/", async (c) => {
   const lead = pinned[0] ?? recent[0];
   const rail = recent.filter((a) => a.id !== lead?.id).slice(0, 6);
   const used = new Set([lead?.id, ...rail.slice(0, 3).map((a) => a.id)]);
-  const hot = await trending(5);
+  const hot = await trending(8);
   const blocks: { cat: Row; items: Row[] }[] = [];
   for (const cat of cats) {
-    const items = (await listPublished("a.category=?", [cat.slug], 6)).filter((a) => !used.has(a.id)).slice(0, 4);
+    const items = (await listPublished("a.category=?", [cat.slug], 7)).filter((a) => !used.has(a.id)).slice(0, 5);
     if (items.length) blocks.push({ cat, items });
   }
   const big = blocks.filter((b) => b.items.length >= 3), small = blocks.filter((b) => b.items.length < 3);
-  return c.html(
-    <Page title={(await settings()).site_name} path="/" user={user} ads={!!lead} jsonLd={[await website(), await organization(), itemList(recent)]}>
-      <h1 class="skip">{(await settings()).site_name}</h1>
+  const name = (await settings()).site_name;
+  return page(c, <Page title={name} path="/" user={user} ads={!!lead} jsonLd={[await website(), await organization(), itemList(recent)]}>
+      <h1 className="hide">{name}</h1>
       {lead ? (
-        <div class="top">
-          <Card a={lead} size="lead" h="h2" />
-          <section class="rail"><h2><a href="/latest">अभी की ख़बरें</a></h2>{rail.map((a) => <Card a={a} size="text" />)}</section>
+        <div className={rail.length ? "hero" : undefined}>
+          <Card a={lead} size="lead" level={2} />
+          {rail.length > 0 && <section className="now"><Heading href="/latest" more="सब देखें">अभी</Heading><ol>{rail.map((a) => <li key={a.id}><Card a={a} size="text" /></li>)}</ol></section>}
         </div>
-      ) : <p class="lede" style="margin-top:2rem">पहली ख़बर जल्द यहां दिखेगी।</p>}
+      ) : <EmptyState headingLevel={2} title="पहली ख़बर जल्द यहां दिखेगी" description="तब तक न्यूज़लेटर से जुड़ें। छपते ही आपको पता चल जाएगा।" />}
+      {hot.length > 2 && <section className="hot"><Heading href="/trending">सबसे ज़्यादा पढ़ी जा रही</Heading><ol>{hot.map((a) => <li key={a.id}><Card a={a} /></li>)}</ol></section>}
       <Ad slot="home" user={user} />
       {big.map(({ cat, items }, i) => (
-        <section>
-          <Heading color={cat.color} href={`/${cat.slug}`}>{cat.name}</Heading>
-          <div class={`split${i % 2 ? " flip" : ""}`}><Card a={items[0]} cat={false} /><div>{items.slice(1).map((a) => <Card a={a} size="text" cat={false} />)}</div></div>
+        <section key={cat.slug} className={`block t-${cat.color}${i % 2 ? " flip" : ""}`}>
+          <Heading href={`/${cat.slug}`}>{cat.name}</Heading>
+          <div className="block-in"><Card a={items[0]} cat={false} /><div className="block-list">{items.slice(1).map((a) => <Card key={a.id} a={a} size="row" cat={false} />)}</div></div>
         </section>
       ))}
-      {small.length > 0 && <div class="grid">{small.map(({ cat, items }) => (
-        <section><Heading color={cat.color} href={`/${cat.slug}`}>{cat.name}</Heading>{items.map((a, i) => <Card a={a} size={i ? "text" : "std"} cat={false} />)}</section>
+      {small.length > 0 && <div className="grid">{small.map(({ cat, items }) => (
+        <section key={cat.slug}><Heading href={`/${cat.slug}`}>{cat.name}</Heading><Card a={items[0]} cat={false} />{items.slice(1).map((a) => <Card key={a.id} a={a} size="text" cat={false} />)}</section>
       ))}</div>}
-      {hot.length > 2 && <section><Heading href="/trending">सबसे ज़्यादा पढ़ी गईं</Heading><ol class="rank">{hot.map((a) => <li><Card a={a} size="text" /></li>)}</ol></section>}
     </Page>,
   );
 });
 
-const List: FC<{ items: Row[]; cat?: boolean; user: Row | null; h?: "h2" | "h3" }> = ({ items, cat, user }) => (
-  <div>{items.map((a, i) => <><Card a={a} size="row" h="h2" cat={cat} />{i === 5 && items.length > 8 && <Ad slot="feed" user={user} />}</>)}</div>
+const List = ({ items, cat, user }: { items: Row[]; cat?: boolean; user: Row | null }) => (
+  <div className="list">{items.map((a, i) => <Fragment key={a.id}><Card a={a} size="row" level={2} cat={cat} />{i === 5 && items.length > 8 && <Ad slot="feed" user={user} />}</Fragment>)}</div>
 );
 
-async function listing(c: any, o: { base: string; title: string; intro?: string; where?: string; args?: any[]; color?: string; section?: string; jsonLd?: object[]; extra?: any; cat?: boolean }) {
-  const page = pageNo(c);
-  const items = await listPublished(o.where, o.args, PER + 1, (page - 1) * PER);
-  if (page > 1 && !items.length) return c.notFound();
+async function listing(c: any, o: { base: string; title: string; intro?: string; where?: string; args?: any[]; section?: string; jsonLd?: object[]; extra?: any; cat?: boolean }) {
+  const at = pageNo(c);
+  const items = await listPublished(o.where, o.args, PER + 1, (at - 1) * PER);
+  if (at > 1 && !items.length) return c.notFound();
   const more = items.length > PER;
   const shown = items.slice(0, PER);
-  return c.html(
-    <Page title={page > 1 ? `${o.title}, पन्ना ${page}` : o.title} description={o.intro} path={paged(o.base, page)} user={c.get("user")} section={o.section} ads={shown.length > 3} noindex={!shown.length}
-      prev={page > 1 ? paged(o.base, page - 1) : undefined} next={more ? paged(o.base, page + 1) : undefined}
+  return page(c, <Page title={at > 1 ? `${o.title}, पन्ना ${at}` : o.title} description={o.intro} path={paged(o.base, at)} user={c.get("user")} section={o.section} ads={shown.length > 3} noindex={!shown.length}
+      prev={at > 1 ? paged(o.base, at - 1) : undefined} next={more ? paged(o.base, at + 1) : undefined}
       jsonLd={[breadcrumbs([[o.title, o.base]]), itemList(shown), ...(o.jsonLd ?? [])]}>
-      <Heading h1 color={o.color}>{o.title}</Heading>
-      {o.intro && <p class="lede">{o.intro}</p>}
+      <Heading h1>{o.title}</Heading>
+      {o.intro && <p className="lede">{o.intro}</p>}
       {o.extra}
-      {shown.length ? <List items={shown} cat={o.cat} user={c.get("user")} /> : <p>यहां अभी कोई ख़बर नहीं है। <a href="/latest"><u>ताज़ा ख़बरें देखें</u></a></p>}
-      <Pager base={o.base} page={page} more={more} />
+      {shown.length ? <List items={shown} cat={o.cat} user={c.get("user")} /> : <EmptyState headingLevel={2} title="यहां अभी कोई ख़बर नहीं है" actions={<Button label="ताज़ा ख़बरें देखें" href="/latest" />} />}
+      <Pager base={o.base} page={at} more={more} />
     </Page>,
   );
 }
@@ -81,11 +90,10 @@ async function listing(c: any, o: { base: string; title: string; intro?: string;
 pub.get("/latest", (c) => listing(c, { base: "/latest", title: "ताज़ा ख़बरें", intro: "सबसे नई ख़बरें, समय के क्रम में।" }));
 pub.get("/trending", async (c) => {
   const items = await trending(20);
-  return c.html(
-    <Page title="ट्रेंडिंग ख़बरें" description="पिछले तीन दिनों में सबसे ज़्यादा पढ़ी गई ख़बरें।" path="/trending" user={c.get("user")} ads={items.length > 3} jsonLd={[breadcrumbs([["ट्रेंडिंग", "/trending"]]), itemList(items)]}>
+  return page(c, <Page title="ट्रेंडिंग ख़बरें" description="पिछले तीन दिनों में सबसे ज़्यादा पढ़ी गई ख़बरें।" path="/trending" user={c.get("user")} ads={items.length > 3} jsonLd={[breadcrumbs([["ट्रेंडिंग", "/trending"]]), itemList(items)]}>
       <Heading h1>ट्रेंडिंग</Heading>
-      <p class="lede">पिछले तीन दिनों में सबसे ज़्यादा पढ़ी गई ख़बरें।</p>
-      <ol class="rank">{items.map((a) => <li><Card a={a} size="row" h="h2" /></li>)}</ol>
+      <p className="lede">पिछले तीन दिनों में सबसे ज़्यादा पढ़ी गई ख़बरें।</p>
+      <ol className="rank">{items.map((a) => <li key={a.id}><Card a={a} size="row" level={2} /></li>)}</ol>
     </Page>,
   );
 });
@@ -95,10 +103,9 @@ pub.get("/tag/:tag", (c) => {
 });
 pub.get("/series", async (c) => {
   const list = await all("select s.*,(select count(*) from articles a where a.series_id=s.id and a.status='published') n from series s order by s.id desc");
-  return c.html(
-    <Page title="सीरीज़" description="एक विषय पर कई हिस्सों में पूरी जानकारी।" path="/series" user={c.get("user")} noindex={!list.some((s) => s.n)}>
-      <Heading h1>सीरीज़</Heading><p class="lede">एक विषय पर कई हिस्सों में पूरी जानकारी।</p>
-      <div class="grid">{list.filter((s) => s.n).map((s) => <article class="card"><h2><a href={`/series/${s.slug}`}>{s.title}</a></h2><p class="dek">{s.description}</p><p class="meta">{s.n} ख़बरें</p></article>)}</div>
+  return page(c, <Page title="सीरीज़" description="एक विषय पर कई हिस्सों में पूरी जानकारी।" path="/series" user={c.get("user")} noindex={!list.some((s) => s.n)}>
+      <Heading h1>सीरीज़</Heading><p className="lede">एक विषय पर कई हिस्सों में पूरी जानकारी।</p>
+      <div className="grid">{list.filter((s) => s.n).map((s) => <Surface key={s.id} className="series" padding={6}><H level={2}><a href={`/series/${s.slug}`}>{s.title}</a></H><Text as="p" color="secondary">{s.description}</Text><Badge label={`${s.n} ख़बरें`} /></Surface>)}</div>
     </Page>,
   );
 });
@@ -108,20 +115,19 @@ pub.get("/series/:slug", async (c) => {
 });
 pub.get("/author/:slug", async (c) => {
   const slug = c.req.param("slug"), s = await settings();
-  if (slug === "desk") return listing(c, { base: "/author/desk", title: s.desk_name, intro: `${s.site_name} की डेस्क। ख़बरें कैसे तैयार होती हैं, यह संपादकीय नीति में लिखा है।`, where: "a.author_id is null", extra: <p><a class="btn ghost" href="/editorial-policy">संपादकीय नीति पढ़ें</a></p> });
+  if (slug === "desk") return listing(c, { base: "/author/desk", title: s.desk_name, intro: `${s.site_name} की डेस्क। ख़बरें कैसे तैयार होती हैं, यह संपादकीय नीति में लिखा है।`, where: "a.author_id is null", extra: <Button label="संपादकीय नीति पढ़ें" href="/editorial-policy" /> });
   const u = await one("select id,name,slug,bio from users where slug=? and role<>'reader'", slug);
   return u && (await countPublished("a.author_id=?", [u.id])) ? listing(c, { base: `/author/${u.slug}`, title: u.name, intro: u.bio, where: "a.author_id=?", args: [u.id], jsonLd: [person(u)] }) : c.notFound();
 });
 
 pub.get("/search", async (c) => {
-  const q = (c.req.query("q") ?? "").trim().slice(0, 100), page = pageNo(c);
-  const items = q ? await search(q, PER + 1, (page - 1) * PER) : [];
-  return c.html(
-    <Page title={q ? `खोज: ${q}` : "खोजें"} path="/search" user={c.get("user")} noindex>
+  const q = (c.req.query("q") ?? "").trim().slice(0, 100), at = pageNo(c);
+  const items = q ? await search(q, PER + 1, (at - 1) * PER) : [];
+  return page(c, <Page title={q ? `खोज: ${q}` : "खोजें"} path="/search" user={c.get("user")} noindex>
       <Heading h1>खोजें</Heading>
-      <form class="searchbar" action="/search" role="search"><input type="search" name="q" value={q} aria-label="क्या खोजना है" placeholder="जैसे: मानसून, यूपीआई, संसद" autofocus={!q} /><button class="btn">खोजें</button></form>
-      {q && (items.length ? <List items={items.slice(0, PER)} user={c.get("user")} /> : <p>“{q}” के लिए कुछ नहीं मिला। कम शब्द लिखें या दूसरी वर्तनी आज़माएं।</p>)}
-      <Pager base={`/search?q=${encodeURIComponent(q)}`} page={page} more={items.length > PER} />
+      <form className="searchbar" action="/search" role="search"><input type="search" name="q" defaultValue={q} aria-label="क्या खोजना है" placeholder="जैसे: मानसून, यूपीआई, संसद" autoFocus={!q} /><Submit label="खोजें" /></form>
+      {q && (items.length ? <List items={items.slice(0, PER)} user={c.get("user")} /> : <EmptyState headingLevel={2} title={`“${q}” के लिए कुछ नहीं मिला`} description="कम शब्द लिखें या दूसरी वर्तनी आज़माएं।" />)}
+      <Pager base={`/search?q=${encodeURIComponent(q)}`} page={at} more={items.length > PER} />
     </Page>,
   );
 });
@@ -148,40 +154,43 @@ export async function articlePage(c: Context<Env>, a: Row, preview = false) {
   const ps = [...a.body.matchAll(/<\/p>(?=<(p|h2))/g)];
   const cut = words(plain(a.body)).length > 220 && ps.length > 5 ? ps[3].index! + 4 : a.body.length;
   const ads = !a.no_ads && !preview;
-  return c.html(
-    <Page title={a.title} description={a.seo_description || a.dek || clip(plain(a.body), 155)} path={`/news/${a.slug}`} user={user} type="article" article={a} section={a.category} ads={ads} noindex={preview}
+  return page(c, <Page title={a.title} description={a.seo_description || a.dek || clip(plain(a.body), 155)} path={`/news/${a.slug}`} user={user} type="article" article={a} section={a.category} ads={ads} noindex={preview}
       image={a.cover_id ? `/media/${a.cover_id}` : undefined} jsonLd={[await newsArticle(a), breadcrumbs([[a.cat_name, `/${a.category}`], [a.title, `/news/${a.slug}`]])]}>
-      <article class="story" style={`--c:${a.cat_color}`}>
-        <a class="crumbs cat" href={`/${a.category}`}>{a.cat_name}</a>
-        <h1>{a.title}</h1>
-        {a.dek && <p class="dek">{a.dek}</p>}
-        <div class="byline">
-          <a href={`/author/${a.author_slug ?? "desk"}`} rel="author">{a.author_name ?? s.desk_name}</a>
-          <span><time datetime={new Date(a.published_at).toISOString()}>{dateTimeHi(a.published_at)}</time></span>
-          {updated && <span>अपडेट: <time datetime={new Date(a.updated_at).toISOString()}>{dateTimeHi(a.updated_at)}</time></span>}
-          <span>{readMinutes(a.body)} मिनट में पढ़ें</span>
+      <article className={`story t-${a.cat_color}`}>
+        <header>
+          <a className="cat" href={`/${a.category}`}>{a.cat_name}</a>
+          <H level={1} type="display-2" textWrap="balance">{a.title}</H>
+          {a.dek && <p className="dek">{a.dek}</p>}
+          <div className="byline">
+            <a href={`/author/${a.author_slug ?? "desk"}`} rel="author">{a.author_name ?? s.desk_name}</a>
+            <time dateTime={new Date(a.published_at).toISOString()}>{dateTimeHi(a.published_at)}</time>
+            {updated && <span>अपडेट: <time dateTime={new Date(a.updated_at).toISOString()}>{dateTimeHi(a.updated_at)}</time></span>}
+            <span>{readMinutes(a.body)} मिनट में पढ़ें</span>
+          </div>
+        </header>
+        <figure><Cover a={a} eager />{a.cover_id && (a.cover_credit || a.cover_alt) ? <figcaption>{a.cover_alt}{a.cover_credit && ` (${a.cover_credit})`}</figcaption> : null}</figure>
+        <div className="read">
+          {a.is_sample ? <Banner status="info" title="यह साइट दिखाने के लिए रखा गया नमूना लेख है।" /> : null}
+          {s.show_ai_label === "1" && a.origin === "ai" && <Banner status="info" title="यह ख़बर AI की मदद से तैयार की गई है।" description={<a href="/editorial-policy">हम AI का इस्तेमाल कैसे करते हैं</a>} />}
+          {points.length > 0 && <section className="points"><H level={2}>मुख्य बातें</H><ul>{points.map((p) => <li key={p}>{p}</li>)}</ul></section>}
+          <Raw className="body" html={a.body.slice(0, cut)} />
+          {ads && cut < a.body.length && <Ad slot="article" user={user} />}
+          {cut < a.body.length && <Raw className="body" html={a.body.slice(cut)} />}
+          {corrections.length > 0 && <section className="note" id="corrections"><H level={2}>भूल सुधार</H>{corrections.map((x, i) => <p key={i}>{dateTimeHi(x.created_at)}: {x.note}</p>)}</section>}
+          {outlets.length > 0 && <p className="small">इन संस्थानों की रिपोर्टों के तथ्यों पर आधारित: {outlets.map((o, i) => <Fragment key={o.outlet}>{i > 0 && ", "}<a href={o.url} rel="noopener nofollow">{o.outlet}</a></Fragment>)}</p>}
+          {tags.length > 0 && <div className="tags">{tags.map((t) => <Token key={t} size="lg" label={t} href={`/tag/${encodeURIComponent(t)}`} />)}</div>}
+          <div className="actions">
+            <button type="button" className="act main" data-save={a.id} aria-pressed={saved ? "true" : "false"}><Icon name="save" /><span>{saved ? "सहेजी गई" : "बाद के लिए सहेजें"}</span></button>
+            <a className="act" href={`https://wa.me/?text=${encodeURIComponent(`${a.title}\n${url}`)}`} rel="noopener" target="_blank"><Icon name="send" /><span>WhatsApp पर भेजें</span></a>
+            <a className="act" href={`https://twitter.com/intent/tweet?text=${encodeURIComponent(a.title)}&url=${encodeURIComponent(url)}`} rel="noopener" target="_blank"><span>X पर शेयर करें</span></a>
+            <button type="button" className="act" data-copy={url}><Icon name="link" /><span>लिंक कॉपी करें</span></button>
+          </div>
+          <p className="small after">{reviewer && <span>संपादन: {reviewer.name}</span>}<a href="/editorial-policy">हम ख़बरें कैसे तैयार करते हैं</a><a href={`/contact?topic=correction&about=${encodeURIComponent(a.slug)}`}>ग़लती दिखी? हमें बताएं</a></p>
+          {inSeries.length > 0 && <section className="in-series"><H level={2}><a href={`/series/${a.series_slug}`}>सीरीज़: {a.series_title}</a></H>{inSeries.map((x) => <Card key={x.id} a={x} size="text" />)}</section>}
         </div>
-        {a.is_sample ? <p class="msg">यह साइट दिखाने के लिए रखा गया नमूना लेख है।</p> : null}
-        {s.show_ai_label === "1" && a.origin === "ai" && <p class="msg">यह ख़बर AI की मदद से तैयार की गई है। <a href="/editorial-policy"><u>हम AI का इस्तेमाल कैसे करते हैं</u></a></p>}
-        {a.cover_id ? <figure><Cover a={a} eager />{(a.cover_credit || a.cover_alt) && <figcaption>{a.cover_alt}{a.cover_credit && ` (${a.cover_credit})`}</figcaption>}</figure> : null}
-        {points.length > 0 && <section class="points"><h2>मुख्य बातें</h2><ul>{points.map((p) => <li>{p}</li>)}</ul></section>}
-        <div class="body">{raw(a.body.slice(0, cut))}</div>
-        {ads && cut < a.body.length && <Ad slot="article" user={user} />}
-        {cut < a.body.length && <div class="body">{raw(a.body.slice(cut))}</div>}
-        {corrections.length > 0 && <section class="note" id="corrections"><p><b>भूल सुधार</b></p>{corrections.map((x) => <p>{dateTimeHi(x.created_at)}: {x.note}</p>)}</section>}
-        {outlets.length > 0 && <p class="small">इन संस्थानों की रिपोर्टों के तथ्यों पर आधारित: {outlets.map((o, i) => <>{i > 0 && ", "}<a href={o.url} rel="noopener nofollow"><u>{o.outlet}</u></a></>)}</p>}
-        {tags.length > 0 && <ul class="tags">{tags.map((t) => <li><a href={`/tag/${encodeURIComponent(t)}`}>{t}</a></li>)}</ul>}
-        <div class="actions">
-          <button type="button" class="btn" data-save={a.id} aria-pressed={saved ? "true" : "false"}>{saved ? "सहेजी गई" : "बाद के लिए सहेजें"}</button>
-          <a class="btn ghost" href={`https://wa.me/?text=${encodeURIComponent(`${a.title}\n${url}`)}`} rel="noopener" target="_blank">WhatsApp पर भेजें</a>
-          <a class="btn ghost" href={`https://twitter.com/intent/tweet?text=${encodeURIComponent(a.title)}&url=${encodeURIComponent(url)}`} rel="noopener" target="_blank">X पर शेयर करें</a>
-          <button type="button" class="btn ghost" data-copy={url}>लिंक कॉपी करें</button>
-        </div>
-        <p class="small">{reviewer && <>संपादन: {reviewer.name}. </>}<a href="/editorial-policy"><u>हम ख़बरें कैसे तैयार करते हैं</u></a> <a href={`/contact?topic=correction&about=${encodeURIComponent(a.slug)}`} style="margin-left:1rem"><u>ग़लती दिखी? हमें बताएं</u></a></p>
-        {inSeries.length > 0 && <section><h2 style="font-size:1.4rem;margin:2rem 0 .8rem"><a href={`/series/${a.series_slug}`}>सीरीज़: {a.series_title}</a></h2>{inSeries.map((x) => <Card a={x} size="text" />)}</section>}
       </article>
       {ads && <Ad slot="end" user={user} />}
-      {related.length > 0 && <section><Heading color={a.cat_color}>यह भी पढ़ें</Heading><div class="grid">{related.map((x) => <Card a={x} />)}</div></section>}
+      {related.length > 0 && <section><Heading>यह भी पढ़ें</Heading><div className="grid">{related.map((x) => <Card key={x.id} a={x} />)}</div></section>}
     </Page>,
   );
 }
@@ -202,7 +211,7 @@ pub.post("/api/view", async (c) => {
 pub.get("/api/cards", async (c) => {
   const ids = (c.req.query("ids") ?? "").split(",").map(Number).filter((n) => n > 0).slice(0, 100);
   const items = ids.length ? await listPublished(`a.id in (${ids.map(() => "?").join(",")})`, ids, 100) : [];
-  return c.html(<>{items.map((a) => <Card a={a} size="row" h="h2" />)}</>);
+  return page(c, <div className="list">{items.map((a) => <Card key={a.id} a={a} size="row" level={2} />)}</div>);
 });
 const save = (uid: number, id: number) => run("insert or ignore into bookmarks(user_id,article_id,created_at) select ?,id,? from articles where id=? and status='published'", uid, now(), id);
 pub.post("/api/bookmarks", async (c) => {
@@ -220,16 +229,15 @@ pub.post("/api/bookmarks/import", async (c) => {
 pub.get("/bookmarks", async (c) => {
   const u = c.get("user");
   const items = u ? await listPublished("a.id in (select article_id from bookmarks where user_id=?)", [u.id], 200) : [];
-  return c.html(
-    <Page title="सहेजी ख़बरें" path="/bookmarks" user={u} noindex>
+  return page(c, <Page title="सहेजी ख़बरें" path="/bookmarks" user={u} noindex>
       <Heading h1>सहेजी ख़बरें</Heading>
-      {!u && <p class="lede">ये ख़बरें इसी ब्राउज़र में सहेजी हैं। हर डिवाइस पर पाने के लिए <a href="/login?next=/bookmarks"><u>लॉग इन करें</u></a>।</p>}
-      <div id="local-saved">{items.length ? <List items={items} user={u} /> : <p>अभी कुछ सहेजा नहीं है। किसी ख़बर के नीचे “बाद के लिए सहेजें” दबाएं।</p>}</div>
+      {!u && <p className="lede">ये ख़बरें इसी ब्राउज़र में सहेजी हैं। हर डिवाइस पर पाने के लिए <a href="/login?next=/bookmarks"><u>लॉग इन करें</u></a>।</p>}
+      <div id="local-saved">{items.length ? <List items={items} user={u} /> : <EmptyState headingLevel={2} title="अभी कुछ सहेजा नहीं है" description="किसी ख़बर के नीचे “बाद के लिए सहेजें” दबाएं।" actions={<Button label="ताज़ा ख़बरें देखें" href="/latest" />} />}</div>
     </Page>,
   );
 });
 
-const Note = async ({ title, user, path, children }: any) => <Page title={title} path={path} user={user} noindex><Heading h1>{title}</Heading><div class="prose">{children}</div></Page>;
+const Note = async ({ title, user, path, children }: any) => <Page title={title} path={path} user={user} noindex><Heading h1>{title}</Heading><div className="prose">{children}</div></Page>;
 
 export async function subscribe(email: string, site: string) {
   const old = await one("select * from subscribers where email=?", email);
@@ -244,35 +252,34 @@ pub.post("/newsletter", async (c) => {
   const b = await c.req.parseBody(), email = String(b.email ?? "").trim().toLowerCase(), s = await settings();
   const ok = validEmail(email);
   if (ok && !b.website && !limited(`nl:${clientIp(c)}`, 5, 3600e3)) await subscribe(email, s.site_name);
-  return c.html(<Note title={ok ? "अपना ईमेल देखें" : "ईमेल सही नहीं है"} user={c.get("user")} path="/newsletter"><p>{ok ? "हमने एक पुष्टि का लिंक भेजा है। उसे दबाते ही न्यूज़लेटर शुरू हो जाएगा।" : "पता जांचकर दोबारा लिखें, जैसे naam@example.com"}</p></Note>, ok ? 200 : 400);
+  return page(c, <Note title={ok ? "अपना ईमेल देखें" : "ईमेल सही नहीं है"} user={c.get("user")} path="/newsletter"><p>{ok ? "हमने एक पुष्टि का लिंक भेजा है। उसे दबाते ही न्यूज़लेटर शुरू हो जाएगा।" : "पता जांचकर दोबारा लिखें, जैसे naam@example.com"}</p></Note>, ok ? 200 : 400);
 });
 // Links in email open a page with a button, because mail scanners follow links by themselves.
 for (const [act, title, btn, done, sql] of [
   ["confirm", "न्यूज़लेटर शुरू करें", "हां, शुरू करें", "न्यूज़लेटर शुरू हो गया।", "update subscribers set status='active', confirmed_at=? where token=?"],
   ["unsubscribe", "न्यूज़लेटर बंद करें", "हां, बंद करें", "न्यूज़लेटर बंद हो गया। अब कोई ईमेल नहीं आएगा।", "update subscribers set status='unsubscribed', confirmed_at=? where token=?"],
 ]) {
-  pub.get(`/newsletter/${act}/:t`, (c) => c.html(<Note title={title} user={c.get("user")} path={`/newsletter/${act}`}><form method="post"><button class="btn">{btn}</button></form></Note>));
+  pub.get(`/newsletter/${act}/:t`, (c) => page(c, <Note title={title} user={c.get("user")} path={`/newsletter/${act}`}><form method="post"><Submit label={btn} /></form></Note>));
   pub.post(`/newsletter/${act}/:t`, async (c) => {
     const r = await run(sql, now(), c.req.param("t") ?? "");
-    return r.changes ? c.html(<Note title={title} user={c.get("user")} path={`/newsletter/${act}`}><p>{done}</p></Note>) : c.notFound();
+    return r.changes ? page(c, <Note title={title} user={c.get("user")} path={`/newsletter/${act}`}><p>{done}</p></Note>) : c.notFound();
   });
 }
 
 pub.get("/contact", async (c) => {
   const s = await settings(), sent = c.req.query("sent"), topic = c.req.query("topic"), about = (c.req.query("about") ?? "").slice(0, 100);
-  return c.html(
-    <Page title="संपर्क" path="/contact" user={c.get("user")}>
+  return page(c, <Page title="संपर्क" path="/contact" user={c.get("user")}>
       <Heading h1>संपर्क</Heading>
-      {sent && <p class="msg" role="status">आपका संदेश मिल गया। संपादकीय टीम इसे पढ़ेगी।</p>}
-      <form class="form wide" method="post" action="/contact">
-        <div><label for="n">नाम</label><input id="n" name="name" required maxlength={100} autocomplete="name" /></div>
-        <div><label for="e">ईमेल</label><input id="e" type="email" name="email" required autocomplete="email" /></div>
-        <div><label for="t">विषय</label><select id="t" name="topic"><option value="general">सामान्य</option><option value="correction" selected={topic === "correction"}>ख़बर में ग़लती</option><option value="copyright">कॉपीराइट</option><option value="grievance">शिकायत</option></select></div>
-        <div><label for="b">संदेश</label><textarea id="b" name="body" rows={6} required maxlength={5000}>{about ? `ख़बर: ${config.siteUrl}/news/${about}\n\n` : ""}</textarea></div>
-        <input class="hp" name="website" tabindex={-1} autocomplete="off" aria-hidden="true" />
-        <button class="btn">संदेश भेजें</button>
+      {sent && <Banner status="success" title="आपका संदेश मिल गया। संपादकीय टीम इसे पढ़ेगी।" />}
+      <form className="form" method="post" action="/contact">
+        <Field label="नाम" name="name" required maxLength={100} autoComplete="name" />
+        <Field label="ईमेल" name="email" type="email" required autoComplete="email" />
+        <Pick label="विषय" name="topic" value={topic === "correction" ? topic : "general"} options={[["general", "सामान्य"], ["correction", "ख़बर में ग़लती"], ["copyright", "कॉपीराइट"], ["grievance", "शिकायत"]]} />
+        <Area label="संदेश" name="body" rows={6} required value={about ? `ख़बर: ${config.siteUrl}/news/${about}\n\n` : ""} />
+        <Trap />
+        <Submit label="संदेश भेजें" />
       </form>
-      <div class="prose">
+      <div className="prose">
         {s.contact_email && <p>ईमेल: <a href={`mailto:${s.contact_email}`}>{s.contact_email}</a></p>}
         {s.publisher_name && <p>प्रकाशक: {s.publisher_name}{s.publisher_address && `, ${s.publisher_address}`}</p>}
         {s.grievance_name && <p>शिकायत अधिकारी: {s.grievance_name}{s.grievance_email && <>, <a href={`mailto:${s.grievance_email}`}>{s.grievance_email}</a></>}</p>}
@@ -289,11 +296,10 @@ pub.post("/contact", async (c) => {
 
 pub.get("/corrections", async (c) => {
   const list = await all("select x.note,x.created_at,a.title,a.slug from corrections x join articles a on a.id=x.article_id where a.status='published' order by x.id desc limit 100");
-  return c.html(
-    <Page title="भूल सुधार" description="प्रकाशित ख़बरों में किए गए सुधार।" path="/corrections" user={c.get("user")}>
+  return page(c, <Page title="भूल सुधार" description="प्रकाशित ख़बरों में किए गए सुधार।" path="/corrections" user={c.get("user")}>
       <Heading h1>भूल सुधार</Heading>
-      <div class="prose"><p>तथ्य की ग़लती मिलने पर हम ख़बर ठीक करते हैं और बदलाव यहां और ख़बर के नीचे लिखते हैं। <a href="/contact?topic=correction">ग़लती बताएं</a></p>
-        {list.length ? list.map((x) => <><h2><a href={`/news/${x.slug}`}>{x.title}</a></h2><p>{x.note}<br /><span class="small"><Time t={x.created_at} /></span></p></>) : <p>अब तक कोई सुधार दर्ज नहीं है।</p>}</div>
+      <div className="prose"><p>तथ्य की ग़लती मिलने पर हम ख़बर ठीक करते हैं और बदलाव यहां और ख़बर के नीचे लिखते हैं। <a href="/contact?topic=correction">ग़लती बताएं</a></p>
+        {list.length ? list.map((x, i) => <Fragment key={i}><h2><a href={`/news/${x.slug}`}>{x.title}</a></h2><p>{x.note}<br /><span className="small"><Time t={x.created_at} /></span></p></Fragment>) : <p>अब तक कोई सुधार दर्ज नहीं है।</p>}</div>
     </Page>,
   );
 });
@@ -331,7 +337,7 @@ const INFO: Record<string, { title: string; body: (s: Record<string, string>) =>
     <h2>कॉपीराइट की शिकायत</h2><p>अगर लगता है कि आपकी सामग्री यहां बिना अनुमति इस्तेमाल हुई है, तो <a href="/contact">संपर्क पन्ने</a> पर “कॉपीराइट” चुनकर लिंक के साथ लिखें।</p>
     <h2>खाता</h2><p>अपना पासवर्ड किसी को न दें। शर्तें तोड़ने पर खाता बंद किया जा सकता है।</p></> },
 };
-for (const [path, info] of Object.entries(INFO)) pub.get(`/${path}`, async (c) => c.html(<Page title={info.title} path={`/${path}`} user={c.get("user")}><Heading h1>{info.title}</Heading><div class="prose">{info.body(await settings())}</div></Page>));
+for (const [path, info] of Object.entries(INFO)) pub.get(`/${path}`, async (c) => page(c, <Page title={info.title} path={`/${path}`} user={c.get("user")}><Heading h1>{info.title}</Heading><div className="prose">{info.body(await settings())}</div></Page>));
 
 pub.get("/media/:id", async (c) => {
   const m = await one("select mime,bytes from media where id=?", Number(c.req.param("id")) || 0);
@@ -341,5 +347,5 @@ pub.get("/media/:id", async (c) => {
 
 pub.get("/:cat", async (c, next) => {
   const cat = (await categories()).find((x) => x.slug === c.req.param("cat"));
-  return cat ? listing(c, { base: `/${cat.slug}`, title: cat.name, intro: cat.blurb, color: cat.color, section: cat.slug, where: "a.category=?", args: [cat.slug], cat: false }) : next();
+  return cat ? listing(c, { base: `/${cat.slug}`, title: cat.name, intro: cat.blurb, section: cat.slug, where: "a.category=?", args: [cat.slug], cat: false }) : next();
 });

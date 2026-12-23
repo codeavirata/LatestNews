@@ -1,4 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
+import { Banner } from "@astryxdesign/core/Banner";
+import { Button } from "@astryxdesign/core/Button";
 import { Hono, type Context } from "hono";
 import { getCookie, setCookie, deleteCookie } from "hono/cookie";
 import { config, isHttps } from "../config.ts";
@@ -7,7 +9,9 @@ import type { Env } from "../types.ts";
 import { atLeast, checkPassword, clientIp, endSession, hashPassword, issueCode, limited, passwordProblem, sha, startSession, uniqueUserSlug, useCode, validEmail } from "../lib/auth.ts";
 import { emailReady, mailLayout, sendMail } from "../lib/email.ts";
 import { parseList } from "../lib/text.ts";
+import { Area, Check, Field, Pick, Submit } from "../views/form.tsx";
 import { Heading, Page } from "../views/layout.tsx";
+import { page } from "../views/render.ts";
 import { subscribe } from "./public.tsx";
 
 export const account = new Hono<Env>();
@@ -17,9 +21,11 @@ const safeNext = (n: string | undefined) => (n && /^\/(?![/\\])[^\s\\]*$/.test(n
 
 const Shell = async ({ title, path, user, msg, err, children }: any) => (
   <Page title={title} path={path} user={user} noindex>
-    <Heading h1>{title}</Heading>
-    {msg && <p class="msg" role="status">{msg}</p>}{err && <p class="msg err" role="alert">{err}</p>}
-    {children}
+    <div className={user ? "panel" : "panel narrow"}>
+      <Heading h1>{title}</Heading>
+      {msg && <Banner status="info" title={msg} />}{err && <Banner status="error" title={err} />}
+      {children}
+    </div>
   </Page>
 );
 async function mailCode(email: string, purpose: string) {
@@ -29,54 +35,54 @@ async function mailCode(email: string, purpose: string) {
 const BAD = "ईमेल या पासवर्ड सही नहीं है।";
 const SLOW = "बहुत सारी कोशिशें हुईं। 15 मिनट बाद फिर कोशिश करें।";
 
-const Google = ({ next }: { next?: string }) => (config.googleClientId ? <p><a class="btn ghost" href={`/auth/google${next ? `?next=${encodeURIComponent(next)}` : ""}`}>Google से जारी रखें</a></p> : null);
+const Google = ({ next }: { next?: string }) => (config.googleClientId ? <Button size="lg" width="100%" label="Google से जारी रखें" href={`/auth/google${next ? `?next=${encodeURIComponent(next)}` : ""}`} /> : null);
 
 /* ---------- login ---------- */
 const Login = (p: { next: string; err?: string; msg?: string; email?: string }) => (
   <Shell title="लॉग इन" path="/login" user={null} err={p.err} msg={p.msg}>
     <Google next={p.next} />
-    <form class="form" method="post" action="/login">
+    <form className="form" method="post" action="/login">
       <input type="hidden" name="next" value={p.next} />
-      <div><label for="email">ईमेल</label><input id="email" name="email" type="email" required autocomplete="username" value={p.email} /></div>
-      <div><label for="password">पासवर्ड</label><input id="password" name="password" type="password" autocomplete="current-password" /></div>
-      <button class="btn">लॉग इन करें</button>
-      <button class="btn ghost" formaction="/login/code" formnovalidate>पासवर्ड के बिना, ईमेल पर कोड मंगाएं</button>
+      <Field label="ईमेल" name="email" type="email" required autoComplete="username" value={p.email} />
+      <Field label="पासवर्ड" name="password" type="password" autoComplete="current-password" />
+      <Submit label="लॉग इन करें" />
+      <button className="act" formAction="/login/code" formNoValidate>पासवर्ड के बिना, ईमेल पर कोड मंगाएं</button>
     </form>
-    <p><a href="/forgot"><u>पासवर्ड भूल गए?</u></a></p><p>नया खाता चाहिए? <a href="/signup"><u>खाता बनाएं</u></a></p>
+    <p><a href="/forgot">पासवर्ड भूल गए?</a></p><p>नया खाता चाहिए? <a href="/signup">खाता बनाएं</a></p>
   </Shell>
 );
 const CodeForm = (p: { email: string; next: string; purpose: "login" | "signup"; err?: string }) => (
   <Shell title="कोड लिखें" path="/login" user={null} err={p.err} msg={p.err ? undefined : `${p.email} पर 6 अंकों का कोड भेजा गया है। अगर इस पते से खाता है, तो कुछ ही देर में मिल जाएगा।`}>
-    <form class="form" method="post" action="/login/verify">
+    <form className="form" method="post" action="/login/verify">
       <input type="hidden" name="email" value={p.email} /><input type="hidden" name="next" value={p.next} /><input type="hidden" name="purpose" value={p.purpose} />
-      <div><label for="code">कोड</label><input id="code" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9 ]{6,7}" required autofocus /></div>
-      <button class="btn">आगे बढ़ें</button>
+      <Field label="कोड" name="code" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9 ]{6,7}" required hasAutoFocus />
+      <Submit label="आगे बढ़ें" />
     </form>
-    <p><a href="/login"><u>दूसरा कोड मंगाएं</u></a></p>
+    <p><a href="/login">दूसरा कोड मंगाएं</a></p>
   </Shell>
 );
-account.get("/login", (c) => (c.get("user") ? c.redirect(safeNext(c.req.query("next"))) : c.html(<Login next={safeNext(c.req.query("next"))} />)));
+account.get("/login", (c) => (c.get("user") ? c.redirect(safeNext(c.req.query("next"))) : page(c, <Login next={safeNext(c.req.query("next"))} />)));
 account.post("/login", async (c) => {
   const f = await form(c), email = f.get("email").toLowerCase(), next = safeNext(f.get("next"));
-  if (limited(`login:${clientIp(c)}`, 20, 15 * 60e3) || limited(`login:${email}`, 8, 15 * 60e3)) return c.html(<Login next={next} email={email} err={SLOW} />, 429);
+  if (limited(`login:${clientIp(c)}`, 20, 15 * 60e3) || limited(`login:${email}`, 8, 15 * 60e3)) return page(c, <Login next={next} email={email} err={SLOW} />, 429);
   const u = await one("select * from users where email=? and disabled=0", email);
-  if (!(await checkPassword(f.get("password"), u?.password_hash)) || !u) return c.html(<Login next={next} email={email} err={BAD} />, 401);
-  if (!u.email_verified) { await mailCode(email, "signup"); return c.html(<CodeForm email={email} next={next} purpose="signup" />); }
+  if (!(await checkPassword(f.get("password"), u?.password_hash)) || !u) return page(c, <Login next={next} email={email} err={BAD} />, 401);
+  if (!u.email_verified) { await mailCode(email, "signup"); return page(c, <CodeForm email={email} next={next} purpose="signup" />); }
   // Staff accounts can publish, so they also confirm with a code whenever email works.
-  if (atLeast(u, "writer") && emailReady()) { await mailCode(email, "login"); return c.html(<CodeForm email={email} next={next} purpose="login" />); }
+  if (atLeast(u, "writer") && emailReady()) { await mailCode(email, "login"); return page(c, <CodeForm email={email} next={next} purpose="login" />); }
   await startSession(c, u.id);
   return c.redirect(next, 303);
 });
 account.post("/login/code", async (c) => {
   const f = await form(c), email = f.get("email").toLowerCase(), next = safeNext(f.get("next"));
-  if (!validEmail(email)) return c.html(<Login next={next} err="पहले अपना ईमेल लिखें।" />, 400);
-  if (limited(`code:${clientIp(c)}`, 10, 15 * 60e3) || limited(`code:${email}`, 4, 15 * 60e3)) return c.html(<Login next={next} email={email} err={SLOW} />, 429);
+  if (!validEmail(email)) return page(c, <Login next={next} err="पहले अपना ईमेल लिखें।" />, 400);
+  if (limited(`code:${clientIp(c)}`, 10, 15 * 60e3) || limited(`code:${email}`, 4, 15 * 60e3)) return page(c, <Login next={next} email={email} err={SLOW} />, 429);
   if (await one("select 1 from users where email=? and disabled=0 and email_verified=1", email)) await mailCode(email, "login");
-  return c.html(<CodeForm email={email} next={next} purpose="login" />);
+  return page(c, <CodeForm email={email} next={next} purpose="login" />);
 });
 account.post("/login/verify", async (c) => {
   const f = await form(c), email = f.get("email").toLowerCase(), purpose = f.get("purpose") === "signup" ? "signup" : "login", next = safeNext(f.get("next"));
-  if (limited(`verify:${clientIp(c)}`, 20, 15 * 60e3) || !(await useCode(email, purpose, f.get("code")))) return c.html(<CodeForm email={email} next={next} purpose={purpose} err="कोड सही नहीं है या उसका समय निकल गया।" />, 401);
+  if (limited(`verify:${clientIp(c)}`, 20, 15 * 60e3) || !(await useCode(email, purpose, f.get("code")))) return page(c, <CodeForm email={email} next={next} purpose={purpose} err="कोड सही नहीं है या उसका समय निकल गया।" />, 401);
   const u = await one("select * from users where email=? and disabled=0", email);
   if (!u) return c.redirect("/signup", 303);
   await run("update users set email_verified=1 where id=?", u.id);
@@ -91,12 +97,12 @@ const COUNTRIES = ["भारत", "नेपाल", "संयुक्त अ
 const Profile = async ({ u, terms }: { u: Row; terms?: boolean }) => {
   const topics = parseList(u.topics);
   return <>
-    <div><label for="name">नाम</label><input id="name" name="name" required maxlength={80} autocomplete="name" value={u.name} /></div>
-    <div><label for="country">देश</label><select id="country" name="country">{COUNTRIES.map((x) => <option selected={(u.country || "भारत") === x}>{x}</option>)}</select></div>
-    <div><label for="occupation">पेशा</label><select id="occupation" name="occupation" required><option value="">चुनें</option>{JOBS.map((x) => <option selected={u.occupation === x}>{x}</option>)}</select></div>
-    <fieldset><legend>पसंद के विषय</legend><div class="checks">{(await categories()).map((k) => <label class="check"><input type="checkbox" name="topics" value={k.slug} checked={topics.includes(k.slug)} />{k.name}</label>)}</div></fieldset>
-    {terms && <><label class="check"><input type="checkbox" name="newsletter" value="1" /><span>सुबह की बड़ी ख़बरें ईमेल पर भेजें</span></label>
-      <label class="check"><input type="checkbox" name="terms" value="1" required /><span>मैं <a href="/terms"><u>शर्तें</u></a> और <a href="/privacy"><u>निजता नीति</u></a> मानता/मानती हूं</span></label></>}
+    <Field label="नाम" name="name" required maxLength={80} autoComplete="name" value={u.name} />
+    <Pick label="देश" name="country" value={u.country || "भारत"} options={COUNTRIES.map((x) => [x, x])} />
+    <Pick label="पेशा" name="occupation" required value={u.occupation} options={[["", "चुनें"], ...JOBS.map((x): [string, string] => [x, x])]} />
+    <fieldset><legend>पसंद के विषय</legend><div className="checks">{(await categories()).map((k) => <Check key={k.slug} name="topics" value={k.slug} on={topics.includes(k.slug)}>{k.name}</Check>)}</div></fieldset>
+    {terms && <><Check name="newsletter">सुबह की बड़ी ख़बरें ईमेल पर भेजें</Check>
+      <Check name="terms" required>मैं <a href="/terms">शर्तें</a> और <a href="/privacy">निजता नीति</a> मानता/मानती हूं</Check></>}
   </>;
 };
 type Form = Awaited<ReturnType<typeof form>>;
@@ -107,21 +113,21 @@ async function profileOf(f: Form) {
 const Signup = async (p: { err?: string; u?: Row }) => (
   <Shell title="खाता बनाएं" path="/signup" user={null} err={p.err}>
     <Google />
-    <form class="form" method="post" action="/signup">
-      <div><label for="email">ईमेल</label><input id="email" name="email" type="email" required autocomplete="email" value={p.u?.email} /></div>
-      <div><label for="password">पासवर्ड</label><input id="password" name="password" type="password" required minlength={10} autocomplete="new-password" aria-describedby="ph" /><span class="small" id="ph">कम से कम 10 अक्षर</span></div>
+    <form className="form" method="post" action="/signup">
+      <Field label="ईमेल" name="email" type="email" required autoComplete="email" value={p.u?.email} />
+      <Field label="पासवर्ड" name="password" type="password" required minLength={10} autoComplete="new-password" hint="कम से कम 10 अक्षर" />
       <Profile u={p.u ?? {}} terms />
-      <button class="btn">खाता बनाएं</button>
+      <Submit label="खाता बनाएं" />
     </form>
-    <p>पहले से खाता है? <a href="/login"><u>लॉग इन करें</u></a></p>
+    <p>पहले से खाता है? <a href="/login">लॉग इन करें</a></p>
   </Shell>
 );
-account.get("/signup", (c) => (c.get("user") ? c.redirect("/account") : c.html(<Signup />)));
+account.get("/signup", (c) => (c.get("user") ? c.redirect("/account") : page(c, <Signup />)));
 account.post("/signup", async (c) => {
   const f = await form(c), email = f.get("email").toLowerCase(), pw = f.get("password", 300), p = await profileOf(f);
   const err = !validEmail(email) ? "ईमेल सही नहीं है।" : passwordProblem(pw) || (!p.name ? "अपना नाम लिखें।" : !p.occupation ? "पेशा चुनें।" : f.get("terms") !== "1" ? "खाता बनाने के लिए शर्तें मानना ज़रूरी है।" : "");
-  if (err) return c.html(<Signup err={err} u={{ email, ...p }} />, 400);
-  if (limited(`signup:${clientIp(c)}`, 8, 3600e3)) return c.html(<Signup err={SLOW} u={{ email, ...p }} />, 429);
+  if (err) return page(c, <Signup err={err} u={{ email, ...p }} />, 400);
+  if (limited(`signup:${clientIp(c)}`, 8, 3600e3)) return page(c, <Signup err={SLOW} u={{ email, ...p }} />, 429);
   const hash = await hashPassword(pw), old = await one("select id,email_verified from users where email=?", email);
   if (old?.email_verified) {
     // Same screen either way, so the form does not reveal who has an account.
@@ -133,60 +139,60 @@ account.post("/signup", async (c) => {
     await mailCode(email, "signup");
     if (f.get("newsletter") === "1") await subscribe(email, (await settings()).site_name);
   }
-  return c.html(<CodeForm email={email} next="/account" purpose="signup" />);
+  return page(c, <CodeForm email={email} next="/account" purpose="signup" />);
 });
 
 /* ---------- password reset ---------- */
 const Reset = (p: { email: string; err?: string }) => (
   <Shell title="नया पासवर्ड" path="/forgot" user={null} err={p.err} msg={p.err ? undefined : "अगर इस ईमेल से खाता है, तो कोड भेज दिया गया है।"}>
-    <form class="form" method="post" action="/reset">
+    <form className="form" method="post" action="/reset">
       <input type="hidden" name="email" value={p.email} />
-      <div><label for="code">कोड</label><input id="code" name="code" inputmode="numeric" autocomplete="one-time-code" required /></div>
-      <div><label for="password">नया पासवर्ड</label><input id="password" name="password" type="password" required minlength={10} autocomplete="new-password" /></div>
-      <button class="btn">पासवर्ड बदलें</button>
+      <Field label="कोड" name="code" inputMode="numeric" autoComplete="one-time-code" required />
+      <Field label="नया पासवर्ड" name="password" type="password" required minLength={10} autoComplete="new-password" />
+      <Submit label="पासवर्ड बदलें" />
     </form>
   </Shell>
 );
-account.get("/forgot", (c) => c.html(<Shell title="पासवर्ड भूल गए" path="/forgot" user={null}><form class="form" method="post" action="/forgot"><div><label for="email">ईमेल</label><input id="email" name="email" type="email" required autocomplete="email" /></div><button class="btn">कोड भेजें</button></form></Shell>));
+account.get("/forgot", (c) => page(c, <Shell title="पासवर्ड भूल गए" path="/forgot" user={null}><form className="form" method="post" action="/forgot"><Field label="ईमेल" name="email" type="email" required autoComplete="email" /><Submit label="कोड भेजें" /></form></Shell>));
 account.post("/forgot", async (c) => {
   const email = (await form(c)).get("email").toLowerCase();
   if (!limited(`forgot:${clientIp(c)}`, 8, 15 * 60e3) && !limited(`forgot:${email}`, 3, 15 * 60e3) && (await one("select 1 from users where email=? and disabled=0", email))) await mailCode(email, "reset");
-  return c.html(<Reset email={email} />);
+  return page(c, <Reset email={email} />);
 });
 account.post("/reset", async (c) => {
   const f = await form(c), email = f.get("email").toLowerCase(), pw = f.get("password", 300), bad = passwordProblem(pw);
-  if (bad) return c.html(<Reset email={email} err={bad} />, 400);
-  if (limited(`reset:${clientIp(c)}`, 20, 15 * 60e3) || !(await useCode(email, "reset", f.get("code")))) return c.html(<Reset email={email} err="कोड सही नहीं है या उसका समय निकल गया।" />, 401);
+  if (bad) return page(c, <Reset email={email} err={bad} />, 400);
+  if (limited(`reset:${clientIp(c)}`, 20, 15 * 60e3) || !(await useCode(email, "reset", f.get("code")))) return page(c, <Reset email={email} err="कोड सही नहीं है या उसका समय निकल गया।" />, 401);
   const u = await one("select id from users where email=? and disabled=0", email);
   if (!u) return c.redirect("/login", 303);
   await run("update users set password_hash=?,email_verified=1 where id=?", await hashPassword(pw), u.id);
   await run("delete from sessions where user_id=?", u.id);
   await audit(u.id, "account.password_reset");
-  return c.html(<Login next="/account" email={email} msg="पासवर्ड बदल गया। अब लॉग इन करें।" />);
+  return page(c, <Login next="/account" email={email} msg="पासवर्ड बदल गया। अब लॉग इन करें।" />);
 });
 
 /* ---------- invites ---------- */
 const findInvite = (t: string) => one("select * from invites where token_hash=? and used_at is null and expires_at>?", sha(t), now());
 const Invite = (p: { inv: Row; t: string; err?: string }) => (
   <Shell title="टीम का न्योता" path="/invite" user={null} err={p.err}>
-    <p class="lede">{p.inv.email} के लिए {({ reader: "पाठक", writer: "लेखक", editor: "संपादक", admin: "एडमिन" } as any)[p.inv.role]} का खाता।</p>
-    <form class="form" method="post" action={`/invite/${p.t}`}>
-      <div><label for="name">नाम</label><input id="name" name="name" required maxlength={80} autocomplete="name" /></div>
-      <div><label for="password">पासवर्ड</label><input id="password" name="password" type="password" required minlength={10} autocomplete="new-password" /><span class="small">कम से कम 10 अक्षर</span></div>
-      <label class="check"><input type="checkbox" name="terms" value="1" required /><span>मैं <a href="/terms"><u>शर्तें</u></a> और <a href="/privacy"><u>निजता नीति</u></a> मानता/मानती हूं</span></label>
-      <button class="btn">खाता शुरू करें</button>
+    <p className="lede">{p.inv.email} के लिए {({ reader: "पाठक", writer: "लेखक", editor: "संपादक", admin: "एडमिन" } as any)[p.inv.role]} का खाता।</p>
+    <form className="form" method="post" action={`/invite/${p.t}`}>
+      <Field label="नाम" name="name" required maxLength={80} autoComplete="name" />
+      <Field label="पासवर्ड" name="password" type="password" required minLength={10} autoComplete="new-password" hint="कम से कम 10 अक्षर" />
+      <Check name="terms" required>मैं <a href="/terms">शर्तें</a> और <a href="/privacy">निजता नीति</a> मानता/मानती हूं</Check>
+      <Submit label="खाता शुरू करें" />
     </form>
   </Shell>
 );
 const Expired = () => <Shell title="न्योता काम नहीं कर रहा" path="/invite" user={null}><p>यह लिंक इस्तेमाल हो चुका है या इसका समय निकल गया। एडमिन से नया न्योता मांगें।</p></Shell>;
-account.get("/invite/:t", async (c) => { const inv = await findInvite(c.req.param("t")); return inv ? c.html(<Invite inv={inv} t={c.req.param("t")} />) : c.html(<Expired />, 404); });
+account.get("/invite/:t", async (c) => { const inv = await findInvite(c.req.param("t")); return inv ? page(c, <Invite inv={inv} t={c.req.param("t")} />) : page(c, <Expired />, 404); });
 account.post("/invite/:t", async (c) => {
   const t = c.req.param("t"), inv = await findInvite(t), f = await form(c);
-  if (!inv) return c.html(<Expired />, 404);
+  if (!inv) return page(c, <Expired />, 404);
   const err = passwordProblem(f.get("password", 300)) || (!f.get("name") ? "अपना नाम लिखें।" : f.get("terms") !== "1" ? "शर्तें मानना ज़रूरी है।" : "");
-  if (err) return c.html(<Invite inv={inv} t={t} err={err} />, 400);
+  if (err) return page(c, <Invite inv={inv} t={t} err={err} />, 400);
   const name = f.get("name", 80), hash = await hashPassword(f.get("password", 300)), slug = await uniqueUserSlug(name);
-  if (!(await run("update invites set used_at=? where token_hash=? and used_at is null", now(), sha(t))).changes) return c.html(<Expired />, 404);
+  if (!(await run("update invites set used_at=? where token_hash=? and used_at is null", now(), sha(t))).changes) return page(c, <Expired />, 404);
   await run(`insert into users(email,password_hash,name,role,slug,email_verified,terms_at,created_at) values(?,?,?,?,?,1,?,?)
     on conflict(email) do update set password_hash=excluded.password_hash,name=excluded.name,role=excluded.role,slug=coalesce(slug,excluded.slug),email_verified=1,terms_at=excluded.terms_at`, inv.email, hash, name, inv.role, slug, now(), now());
   const u = (await one("select id from users where email=?", inv.email))!;
@@ -206,7 +212,7 @@ account.get("/auth/google", (c) => {
   return c.redirect(`https://accounts.google.com/o/oauth2/v2/auth?${new URLSearchParams({ client_id: config.googleClientId, redirect_uri: callback, response_type: "code", scope: "openid email profile", state, code_challenge: createHash("sha256").update(verifier).digest("base64url"), code_challenge_method: "S256", prompt: "select_account" })}`);
 });
 account.get("/auth/google/callback", async (c) => {
-  const fail = (err: string) => c.html(<Login next="/account" err={err} />, 400);
+  const fail = (err: string) => page(c, <Login next="/account" err={err} />, 400);
   let k: any; try { k = JSON.parse(getCookie(c, "g_auth") ?? ""); } catch { k = null; }
   deleteCookie(c, "g_auth", { path: "/auth", secure: isHttps });
   if (!k || !c.req.query("code") || c.req.query("state") !== k.state) return fail("Google से लॉग इन पूरा नहीं हुआ। फिर कोशिश करें।");
@@ -237,7 +243,7 @@ account.get("/auth/google/callback", async (c) => {
 /* ---------- account ---------- */
 account.use("/account/*", async (c, next) => (c.get("user") ? next() : c.redirect("/login")));
 account.use("/account", async (c, next) => (c.get("user") ? next() : c.redirect("/login")));
-account.get("/account/complete", async (c) => c.html(<Shell title="बस एक कदम और" path="/account" user={c.get("user")}><form class="form" method="post" action="/account/complete"><Profile u={c.get("user")!} terms /><button class="btn">पूरा करें</button></form></Shell>));
+account.get("/account/complete", async (c) => page(c, <Shell title="बस एक कदम और" path="/account" user={c.get("user")}><form className="form" method="post" action="/account/complete"><Profile u={c.get("user")!} terms /><Submit label="पूरा करें" /></form></Shell>));
 account.post("/account/complete", async (c) => {
   const u = c.get("user")!, f = await form(c), p = await profileOf(f);
   if (f.get("terms") !== "1" || !p.name || !p.occupation) return c.redirect("/account/complete", 303);
@@ -250,20 +256,20 @@ account.get("/account", async (c) => {
   const sub = await one("select status from subscribers where email=?", u.email);
   const msg = q === "profile" ? "जानकारी सहेज ली गई।" : q === "password" ? "पासवर्ड बदल गया।" : q === "newsletter" ? (sub?.status === "pending" ? "पुष्टि का लिंक ईमेल पर भेजा गया है।" : "न्यूज़लेटर की पसंद बदल गई।") : "";
   const err = q === "badpass" ? "मौजूदा पासवर्ड सही नहीं है, या नया पासवर्ड 10 अक्षर से छोटा है।" : q === "lastadmin" ? "आप अकेले एडमिन हैं। पहले किसी और को एडमिन बनाएं।" : "";
-  return c.html(
-    <Shell title="मेरा खाता" path="/account" user={u} msg={msg} err={err}>
-      <p class="lede">{u.email}</p>
-      <form class="form" method="post" action="/account"><Profile u={u} />{atLeast(u, "writer") && <div><label for="bio">परिचय (लेखक पन्ने पर दिखेगा)</label><textarea id="bio" name="bio" rows={3} maxlength={400}>{u.bio}</textarea></div>}<button class="btn">सहेजें</button></form>
+  return page(c, <Shell title="मेरा खाता" path="/account" user={u} msg={msg} err={err}>
+      <p className="lede">{u.email}</p>
+      {atLeast(u, "writer") && <Button size="lg" label="Workspace खोलें" href="/workspace" />}
+      <form className="form" method="post" action="/account"><Profile u={u} />{atLeast(u, "writer") && <Area label="परिचय (लेखक पन्ने पर दिखेगा)" name="bio" rows={3} value={u.bio} />}<Submit label="सहेजें" /></form>
       <Heading>न्यूज़लेटर</Heading>
-      <form method="post" action="/account/newsletter"><p>{sub?.status === "active" ? "आपको न्यूज़लेटर मिल रहा है।" : sub?.status === "pending" ? "पुष्टि बाकी है। ईमेल में आया लिंक दबाएं।" : "आप न्यूज़लेटर नहीं ले रहे।"}</p><button class="btn ghost">{sub?.status === "active" ? "न्यूज़लेटर बंद करें" : "न्यूज़लेटर शुरू करें"}</button></form>
+      <form method="post" action="/account/newsletter"><p>{sub?.status === "active" ? "आपको न्यूज़लेटर मिल रहा है।" : sub?.status === "pending" ? "पुष्टि बाकी है। ईमेल में आया लिंक दबाएं।" : "आप न्यूज़लेटर नहीं ले रहे।"}</p><Button type="submit" size="lg" label={sub?.status === "active" ? "न्यूज़लेटर बंद करें" : "न्यूज़लेटर शुरू करें"} /></form>
       <Heading>पासवर्ड</Heading>
-      <form class="form" method="post" action="/account/password">
-        {u.password_hash && <div><label for="old">मौजूदा पासवर्ड</label><input id="old" name="old" type="password" required autocomplete="current-password" /></div>}
-        <div><label for="new">नया पासवर्ड</label><input id="new" name="new" type="password" required minlength={10} autocomplete="new-password" /></div><button class="btn ghost">पासवर्ड बदलें</button>
+      <form className="form" method="post" action="/account/password">
+        {u.password_hash && <Field label="मौजूदा पासवर्ड" name="old" type="password" required autoComplete="current-password" />}
+        <Field label="नया पासवर्ड" name="new" type="password" required minLength={10} autoComplete="new-password" /><Button type="submit" size="lg" label="पासवर्ड बदलें" />
       </form>
       <Heading>आपका डेटा</Heading>
-      <div class="actions"><a class="btn ghost" href="/account/export">मेरी जानकारी डाउनलोड करें</a><form method="post" action="/logout"><button class="btn ghost">लॉग आउट</button></form></div>
-      <details><summary>खाता मिटाएं</summary><form class="form" method="post" action="/account/delete" style="margin-top:1rem"><p>खाता और सहेजी ख़बरें हमेशा के लिए मिट जाएंगी।</p><label class="check"><input type="checkbox" name="sure" value="1" required /><span>हां, मेरा खाता मिटा दें</span></label><button class="btn">खाता मिटाएं</button></form></details>
+      <div className="actions"><Button size="lg" label="मेरी जानकारी डाउनलोड करें" href="/account/export" /><form method="post" action="/logout"><Button type="submit" size="lg" label="लॉग आउट" /></form></div>
+      <details><summary>खाता मिटाएं</summary><form className="form" method="post" action="/account/delete" style={{ marginTop: "1rem" }}><p>खाता और सहेजी ख़बरें हमेशा के लिए मिट जाएंगी।</p><Check name="sure" required>हां, मेरा खाता मिटा दें</Check><Submit label="खाता मिटाएं" /></form></details>
     </Shell>,
   );
 });

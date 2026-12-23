@@ -9,6 +9,10 @@ $("#theme")?.addEventListener("click", () => {
   try { localStorage.setItem("theme", root.dataset.theme); } catch {}
 });
 
+/* Brings the current section into view in the scrolling row. */
+const chip = $(".chips [aria-current]");
+if (chip) chip.parentElement.scrollLeft = chip.offsetLeft - chip.parentElement.offsetLeft - 16;
+
 /* Bookmarks: on the account when signed in, otherwise in this browser. */
 const local = () => { try { return JSON.parse(localStorage.getItem("saved") || "[]"); } catch { return []; } };
 const setLocal = (v) => { try { localStorage.setItem("saved", JSON.stringify(v.slice(0, 200))); } catch {} };
@@ -16,7 +20,7 @@ if (signedIn && local().length) post("/api/bookmarks/import", { ids: local() }).
 
 $$("[data-save]").forEach((b) => {
   const id = Number(b.dataset.save);
-  const show = (on) => { b.setAttribute("aria-pressed", on); b.textContent = on ? "सहेजी गई" : "बाद के लिए सहेजें"; };
+  const show = (on) => { b.setAttribute("aria-pressed", on); $("span", b).textContent = on ? "सहेजी गई" : "बाद के लिए सहेजें"; };
   if (!signedIn) show(local().includes(id));
   b.addEventListener("click", async () => {
     const on = b.getAttribute("aria-pressed") !== "true";
@@ -30,7 +34,7 @@ if (box && !signedIn && local().length) fetch("/api/cards?ids=" + local().join("
 
 $$("[data-copy]").forEach((b) => b.addEventListener("click", async () => {
   try { await navigator.clipboard.writeText(b.dataset.copy); } catch { return; }
-  const t = b.textContent; b.textContent = "लिंक कॉपी हो गया"; setTimeout(() => (b.textContent = t), 2000);
+  const label = $("span", b), t = label.textContent; label.textContent = "लिंक कॉपी हो गया"; setTimeout(() => (label.textContent = t), 2000);
 }));
 
 /* Counts a read once it has been on screen for a few seconds. No cookies, no personal data. */

@@ -2,7 +2,7 @@
   "compilerOptions": {
     "target": "ES2023", "module": "ESNext", "moduleResolution": "Bundler", "lib": ["ES2023", "DOM", "DOM.Iterable"],
     "strict": true, "skipLibCheck": true, "noEmit": true, "allowImportingTsExtensions": true,
-    "jsx": "react-jsx", "jsxImportSource": "hono/jsx", "types": ["node"]
+    "jsx": "react-jsx", "jsxImportSource": "react", "types": ["node", "react", "react-dom"]
   },
   "include": ["src", "test", "scripts"]
 }

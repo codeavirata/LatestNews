@@ -1,0 +1,47 @@
+/* Shared by the reader site and the workspace. Everything here uses the theme's tokens. */
+@import "@astryxdesign/core/reset.css";
+@import "@astryxdesign/core/astryx.css";
+@import "../theme/khabar.css";
+
+@font-face { font-family: Poppins; font-weight: 600; font-display: swap; src: url(/fonts/poppins-devanagari-600-normal.woff2) format("woff2"); unicode-range: U+0900-097F, U+1CD0-1CF9, U+200C-200D, U+20A8, U+20B9, U+25CC, U+A830-A839, U+A8E0-A8FF; }
+@font-face { font-family: Poppins; font-weight: 600; font-display: swap; src: url(/fonts/poppins-latin-600-normal.woff2) format("woff2"); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212; }
+@font-face { font-family: Poppins; font-weight: 700; font-display: swap; src: url(/fonts/poppins-devanagari-700-normal.woff2) format("woff2"); unicode-range: U+0900-097F, U+1CD0-1CF9, U+200C-200D, U+20A8, U+20B9, U+25CC, U+A830-A839, U+A8E0-A8FF; }
+@font-face { font-family: Poppins; font-weight: 700; font-display: swap; src: url(/fonts/poppins-latin-700-normal.woff2) format("woff2"); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212; }
+@font-face { font-family: Mukta; font-weight: 400; font-display: swap; src: url(/fonts/mukta-devanagari-400-normal.woff2) format("woff2"); unicode-range: U+0900-097F, U+1CD0-1CF9, U+200C-200D, U+20A8, U+20B9, U+25CC, U+A830-A839, U+A8E0-A8FF; }
+@font-face { font-family: Mukta; font-weight: 400; font-display: swap; src: url(/fonts/mukta-latin-400-normal.woff2) format("woff2"); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212; }
+@font-face { font-family: Mukta; font-weight: 600; font-display: swap; src: url(/fonts/mukta-devanagari-600-normal.woff2) format("woff2"); unicode-range: U+0900-097F, U+1CD0-1CF9, U+200C-200D, U+20A8, U+20B9, U+25CC, U+A830-A839, U+A8E0-A8FF; }
+@font-face { font-family: Mukta; font-weight: 600; font-display: swap; src: url(/fonts/mukta-latin-600-normal.woff2) format("woff2"); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212; }
+
+/* Section tints. The cover art and the section labels read these. */
+.t-orange { --tint: var(--color-background-orange); --tint-ink: var(--color-text-orange); --tint-pop: #ff7a1a; }
+.t-blue { --tint: var(--color-background-blue); --tint-ink: var(--color-text-blue); --tint-pop: #2f7bff; }
+.t-red { --tint: var(--color-background-red); --tint-ink: var(--color-text-red); --tint-pop: #ff4b3e; }
+.t-green { --tint: var(--color-background-green); --tint-ink: var(--color-text-green); --tint-pop: #12b76a; }
+.t-cyan { --tint: var(--color-background-cyan); --tint-ink: var(--color-text-cyan); --tint-pop: #00b5d8; }
+.t-purple { --tint: var(--color-background-purple); --tint-ink: var(--color-text-purple); --tint-pop: #8b5cf6; }
+.t-pink { --tint: var(--color-background-pink); --tint-ink: var(--color-text-pink); --tint-pop: #ff4fa0; }
+.t-yellow { --tint: var(--color-background-yellow); --tint-ink: var(--color-text-yellow); --tint-pop: #ffb800; }
+.t-teal { --tint: var(--color-background-teal); --tint-ink: var(--color-text-teal); --tint-pop: #14b8a6; }
+
+html[data-theme="light"] { color-scheme: light; }
+html[data-theme="dark"] { color-scheme: dark; }
+body { margin: 0; background: var(--color-background-body); color: var(--color-text-primary); font: 400 var(--text-body-size, 17px)/1.65 var(--font-family-body); -webkit-text-size-adjust: 100%; }
+/* Astryx components keep their own text styles. Everything else inherits. */
+:where(a:not([class*="astryx"])) { color: inherit; }
+:where(p:not([class*="astryx"]), li) { color: inherit; font: inherit; }
+.astryx-button { padding-inline: 20px; }
+.astryx-token { padding-inline: 16px; }
+[hidden] { display: none !important; }
+img { max-width: 100%; }
+:focus-visible { outline: 3px solid var(--color-accent); outline-offset: 2px; }
+.skip { position: fixed; inset: -100px auto auto 16px; z-index: 50; padding: 10px 20px; border-radius: 99px; background: var(--color-accent); color: var(--color-on-accent); }
+.skip:focus { top: 12px; }
+.astryx-banner { margin-block-end: 20px; }
+
+.pick { display: grid; gap: 8px; }
+.pick label { font-weight: 600; }
+select { appearance: none; width: 100%; min-height: 50px; padding: 0 44px 0 14px; border: 1px solid var(--color-border-control); border-radius: var(--radius-element); background: var(--color-background-surface) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' fill='none' stroke='%238791a8' stroke-width='2' stroke-linecap='round'%3E%3Cpath d='m1 1 5 5 5-5'/%3E%3C/svg%3E") no-repeat right 16px center; color: inherit; font: inherit; }
+.check { display: flex; gap: 12px; align-items: flex-start; cursor: pointer; }
+input[type="checkbox"] { flex: none; width: 22px; height: 22px; margin: 3px 0 0; accent-color: var(--color-accent); }
+.hp { position: absolute; left: -9999px; }
+.astryx-field-label { color: var(--color-text-primary); font-weight: 600; }

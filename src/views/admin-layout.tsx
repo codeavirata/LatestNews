@@ -1,46 +1,54 @@
-import type { Child, FC } from "hono/jsx";
-import { raw } from "hono/html";
+import type { ReactNode } from "react";
+import { Banner } from "@astryxdesign/core/Banner";
+import { Heading } from "@astryxdesign/core/Heading";
+import { Theme } from "@astryxdesign/core/theme";
 import { settings, type Row } from "../db.ts";
 import { atLeast } from "../lib/auth.ts";
+import { khabarTheme } from "../theme/khabar.js";
 import { asset } from "./layout.tsx";
 
-const NAV: [string, string, "writer" | "editor" | "admin"][] = [
-  ["/workspace", "Articles", "writer"], ["/workspace?status=review", "Review", "editor"], ["/workspace/media", "Media", "writer"], ["/workspace/series", "Series", "editor"],
-  ["/admin", "Analytics", "admin"], ["/admin/agent", "News agent", "admin"], ["/admin/users", "Users", "admin"], ["/admin/newsletter", "Newsletter", "admin"], ["/admin/messages", "Messages", "admin"],
-  ["/admin/ads", "Ads", "admin"], ["/admin/settings", "Settings", "admin"], ["/admin/audit", "Audit log", "admin"], ["/admin/email", "Email log", "admin"], ["/admin/backup", "Backup", "admin"],
+const NAV: [string, [string, string, "writer" | "editor" | "admin"][]][] = [
+  ["Newsroom", [["/workspace", "Articles", "writer"], ["/workspace?status=review", "Review", "editor"], ["/workspace/media", "Media", "writer"], ["/workspace/series", "Series", "editor"], ["/admin/agent", "News agent", "admin"]]],
+  ["Readers", [["/admin", "Analytics", "admin"], ["/admin/newsletter", "Newsletter", "admin"], ["/admin/messages", "Messages", "admin"], ["/admin/users", "Users", "admin"]]],
+  ["Site", [["/admin/ads", "Ads", "admin"], ["/admin/settings", "Settings", "admin"], ["/admin/audit", "Audit log", "admin"], ["/admin/email", "Email log", "admin"], ["/admin/backup", "Backup", "admin"]]],
 ];
-export const Desk = async ({ title, path, user, children, msg, err, wide, actions }: { title: string; path: string; user: Row; children?: Child; msg?: string; err?: string; wide?: boolean; actions?: Child }) => (
-  <>
-    {raw("<!DOCTYPE html>")}
-    <html lang="en">
-      <head>
-        <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" /><meta name="robots" content="noindex" />
-        <title>{`${title} | ${(await settings()).site_name}`}</title>
-        <link rel="icon" href="/favicon.svg" /><link rel="stylesheet" href={asset("/css/admin.css")} /><script src={asset("/js/theme.js")}></script>
-      </head>
-      <body class={wide ? "wide" : ""}>
-        <a class="skip" href="#main">Skip to content</a>
-        <aside class="side">
-          <a class="name" href="/">{(await settings()).site_name}</a>
-          <nav aria-label="Workspace">{NAV.filter((n) => atLeast(user, n[2])).map(([href, label]) => <a href={href} aria-current={path === href ? "page" : undefined}>{label}</a>)}</nav>
-          <form method="post" action="/logout"><p>{user.name}<br /><span class="soft">{user.role}</span></p><button class="quiet">Sign out</button></form>
+
+export const Desk = async ({ title, path, user, wide, actions, msg, err, children }: { title: string; path: string; user: Row; wide?: boolean; actions?: ReactNode; msg?: string; err?: string; children?: ReactNode }) => (
+  <html lang="en" data-astryx-theme="khabar">
+    <head>
+      <meta charSet="utf-8" />
+      <meta name="viewport" content="width=device-width, initial-scale=1" />
+      <title>{`${title} | Workspace`}</title>
+      <meta name="robots" content="noindex" />
+      <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+      <link rel="stylesheet" href={asset("/css/admin.css")} />
+      <script src={asset("/js/theme.js")}></script>
+    </head>
+    <body className={wide ? "wide" : undefined}>
+      <Theme theme={khabarTheme}>
+        <a className="skip" href="#main">Skip to content</a>
+        <aside className="side">
+          <a className="name" href="/" lang="hi"><img src="/favicon.svg" alt="" width="32" height="32" />{(await settings()).site_name}</a>
+          <nav aria-label="Workspace">{NAV.map(([group, links]) => {
+            const mine = links.filter((n) => atLeast(user, n[2]));
+            return mine.length ? <div key={group}><p>{group}</p>{mine.map(([href, label]) => <a key={href} href={href} aria-current={path === href ? "page" : undefined}>{label}</a>)}</div> : null;
+          })}</nav>
+          <form method="post" action="/logout"><p>{user.name}<span className="soft">{user.role}</span></p><button className="quiet">Sign out</button></form>
         </aside>
         <main id="main">
-          <header class="head"><h1>{title}</h1><div class="acts">{actions}</div></header>
-          {msg && <p class="msg" role="status">{msg}</p>}{err && <p class="msg err" role="alert">{err}</p>}
+          <header className="head"><Heading level={1}>{title}</Heading><div className="acts">{actions}</div></header>
+          {msg && <Banner status="info" title={msg} />}{err && <Banner status="error" title={err} />}
           {children}
         </main>
-      </body>
-    </html>
-  </>
+      </Theme>
+    </body>
+  </html>
 );
 
 export const when = (t: number | null) => (t ? new Date(t).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "medium", timeStyle: "short" }) : "Never");
 export const STATUS: Record<string, string> = { draft: "Draft", review: "In review", changes: "Changes asked", scheduled: "Scheduled", published: "Published", archived: "Unpublished" };
 
-export const Field: FC<{ label: string; name: string; value?: any; type?: string; hint?: string; [k: string]: any }> = ({ label, name, value, type = "text", hint, ...rest }) => (
-  <div class="field"><label for={`f-${name}`}>{label}</label><input id={`f-${name}`} name={name} type={type} value={value} {...rest} />{hint && <span class="soft">{hint}</span>}</div>
-);
-export const Toggle: FC<{ label: string; name: string; on: boolean; hint?: string }> = ({ label, name, on, hint }) => (
-  <label class="toggle"><input type="checkbox" name={name} value="1" checked={on} /><span>{label}{hint && <span class="soft">{hint}</span>}</span></label>
+export { Field } from "./form.tsx";
+export const Toggle = ({ label, name, on, hint }: { label: string; name: string; on: boolean; hint?: string }) => (
+  <label className="toggle"><input type="checkbox" name={name} value="1" defaultChecked={on} /><span>{label}{hint && <span className="soft">{hint}</span>}</span></label>
 );

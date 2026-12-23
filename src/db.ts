@@ -141,16 +141,17 @@ create table if not exists agent_runs (
 create table if not exists ai_usage (day text not null, model text not null, calls integer not null default 0, primary key(day, model));
 `;
 
+/** The colour is a tint name from the theme: it sets the section's label, panel and cover art. */
 export const CATEGORIES = [
-  ["desh", "देश", "#5b2160", "भारत भर की बड़ी ख़बरें"],
-  ["duniya", "दुनिया", "#0b5674", "दुनिया भर की घटनाएं, भारत के नज़रिए से"],
-  ["rajniti", "राजनीति", "#8c2f0f", "संसद, सरकार, चुनाव और दल"],
-  ["karobar", "कारोबार", "#17603f", "बाज़ार, बचत, टैक्स और नौकरी की अर्थव्यवस्था"],
-  ["khel", "खेल", "#a13c00", "क्रिकेट से कबड्डी तक"],
-  ["manoranjan", "मनोरंजन", "#a01a55", "सिनेमा, संगीत और ओटीटी"],
-  ["tech", "टेक", "#37429e", "मोबाइल, इंटरनेट और विज्ञान"],
-  ["shiksha", "शिक्षा", "#6b5000", "परीक्षा, नतीजे और करियर"],
-  ["sehat", "सेहत", "#00635c", "स्वास्थ्य की समझदार जानकारी"],
+  ["desh", "देश", "orange", "भारत भर की बड़ी ख़बरें"],
+  ["duniya", "दुनिया", "blue", "दुनिया भर की घटनाएं, भारत के नज़रिए से"],
+  ["rajniti", "राजनीति", "red", "संसद, सरकार, चुनाव और दल"],
+  ["karobar", "कारोबार", "green", "बाज़ार, बचत, टैक्स और नौकरी की अर्थव्यवस्था"],
+  ["khel", "खेल", "cyan", "क्रिकेट से कबड्डी तक"],
+  ["manoranjan", "मनोरंजन", "pink", "सिनेमा, संगीत और ओटीटी"],
+  ["tech", "टेक", "purple", "मोबाइल, इंटरनेट और विज्ञान"],
+  ["shiksha", "शिक्षा", "yellow", "परीक्षा, नतीजे और करियर"],
+  ["sehat", "सेहत", "teal", "स्वास्थ्य की समझदार जानकारी"],
 ] as const;
 
 export const DEFAULTS: Record<string, string> = {

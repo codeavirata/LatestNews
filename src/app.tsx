@@ -1,6 +1,8 @@
 import { timingSafeEqual } from "node:crypto";
 import { serveStatic } from "@hono/node-server/serve-static";
+import { Button } from "@astryxdesign/core/Button";
 import { Hono } from "hono";
+import { compress } from "hono/compress";
 import { config, isHttps } from "./config.ts";
 import { settings } from "./db.ts";
 import { loadUser, sha } from "./lib/auth.ts";
@@ -11,11 +13,14 @@ import { seo } from "./routes/seo.ts";
 import { workspace } from "./routes/workspace.tsx";
 import { tick } from "./scheduler.ts";
 import type { Env } from "./types.ts";
+import { Submit } from "./views/form.tsx";
 import { Heading, Page } from "./views/layout.tsx";
+import { page } from "./views/render.ts";
 
 export const app = new Hono<Env>();
 const LIMIT = 6_000_000;
 
+app.use("*", compress());
 app.use("*", async (c, next) => {
   if (Number(c.req.header("content-length") ?? 0) > LIMIT) return c.text("Too large", 413);
   // Browsers always say where a form came from. Refuse any that came from another site.
@@ -55,11 +60,10 @@ app.route("/", workspace);
 app.route("/", admin);
 app.route("/", pub);
 
-app.notFound(async (c) => c.html(
-  <Page title="यह पन्ना नहीं मिला" path={c.req.path} user={c.get("user") ?? null} noindex>
+app.notFound(async (c) => page(c, <Page title="यह पन्ना नहीं मिला" path={c.req.path} user={c.get("user") ?? null} noindex>
     <Heading h1>यह पन्ना नहीं मिला</Heading>
-    <p class="lede">लिंक पुराना हो सकता है या ख़बर हटाई जा चुकी है।</p>
-    <form class="searchbar" action="/search"><input type="search" name="q" aria-label="ख़बर खोजें" placeholder="ख़बर खोजें" /><button class="btn">खोजें</button></form>
-    <p><a class="btn ghost" href="/latest">ताज़ा ख़बरें देखें</a></p>
+    <p className="lede">लिंक पुराना हो सकता है या ख़बर हटाई जा चुकी है।</p>
+    <form className="searchbar" action="/search"><input type="search" name="q" aria-label="ख़बर खोजें" placeholder="ख़बर खोजें" /><Submit label="खोजें" /></form>
+    <Button label="ताज़ा ख़बरें देखें" href="/latest" size="lg" />
   </Page>, 404));
 app.onError((e, c) => { console.error(c.req.method, c.req.path, e); return c.html(`<!DOCTYPE html><html lang="hi"><meta charset="utf-8"><title>गड़बड़ी</title><p>यह पन्ना अभी नहीं खुल पाया। थोड़ी देर बाद फिर कोशिश करें।</p><p><a href="/">मुख्य पन्ना</a></p></html>`, 500); });

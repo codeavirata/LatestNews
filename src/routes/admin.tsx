@@ -1,5 +1,4 @@
 import { Hono, type Context } from "hono";
-import { raw } from "hono/html";
 import { config } from "../config.ts";
 import { all, audit, categories, DEFAULTS, now, one, run, setSetting, settings, type Row } from "../db.ts";
 import type { Env } from "../types.ts";
@@ -11,6 +10,9 @@ import { listModels, usedToday } from "../agent/gemini.ts";
 import { fetchFeed } from "../agent/feeds.ts";
 import { agentRunning, draftCluster, runAgent } from "../agent/run.ts";
 import { Desk, Field, Toggle, when } from "../views/admin-layout.tsx";
+import { Pick } from "../views/form.tsx";
+import { Raw } from "../views/layout.tsx";
+import { page } from "../views/render.ts";
 
 export const admin = new Hono<Env>();
 admin.use("/admin/*", requireRole("admin"));
@@ -32,9 +34,8 @@ admin.get("/admin", async (c) => {
   const top = await all("select a.title,a.slug,sum(v.count) n from views v join articles a on a.id=v.article_id where v.day>=? group by a.id order by n desc limit 10", keys[0]);
   const refs = await all("select referrer,sum(count) n from page_views where day>=? group by referrer order by n desc limit 10", keys[0]);
   const c1 = async (q: string, ...a: any[]) => num((await one(q, ...a))!.n);
-  return c.html(
-    <Desk title="Analytics" path="/admin" user={me(c)} {...notes(c)} actions={<nav class="tabs"><a href="/admin?days=7" aria-current={days === 7 ? "page" : undefined}>7 days</a><a href="/admin" aria-current={days === 30 ? "page" : undefined}>30 days</a></nav>}>
-      <dl class="tiles">
+  return page(c, <Desk title="Analytics" path="/admin" user={me(c)} {...notes(c)} actions={<nav className="tabs"><a href="/admin?days=7" aria-current={days === 7 ? "page" : undefined}>7 days</a><a href="/admin" aria-current={days === 30 ? "page" : undefined}>30 days</a></nav>}>
+      <dl className="tiles">
         <div><dt>Page reads, last {days} days</dt><dd>{num(total)}</dd></div>
         <div><dt>Published articles</dt><dd>{await c1("select count(*) n from articles where status='published'")}</dd></div>
         <div><dt>Waiting for review</dt><dd><a href="/workspace?status=review">{await c1("select count(*) n from articles where status='review'")}</a></dd></div>
@@ -42,14 +43,14 @@ admin.get("/admin", async (c) => {
         <div><dt>Newsletter readers</dt><dd>{await c1("select count(*) n from subscribers where status='active'")}</dd></div>
       </dl>
       <h2>Page reads per day</h2>
-      <div class="chart" role="img" aria-label={`Page reads per day for ${days} days, ${num(total)} in total. The table below has every value.`}>
-        <div class="axis">{[max, step, 0].map((t) => <span style={`bottom:${(t / max) * 100}%`}>{num(t)}</span>)}</div>
-        <div class="plot">{data.map((d, i) => <div class="slot" tabindex={0} data-tip={`${label(d.d)}: ${num(d.n)}`}><i style={`height:${(d.n / max) * 100}%`}></i>{(i === 0 || i === days - 1 || i === Math.floor(days / 2)) && <span>{label(d.d)}</span>}</div>)}</div>
+      <div className="chart" role="img" aria-label={`Page reads per day for ${days} days, ${num(total)} in total. The table below has every value.`}>
+        <div className="axis">{[max, step, 0].map((t) => <span style={{ bottom: `${(t / max) * 100}%` }}>{num(t)}</span>)}</div>
+        <div className="plot">{data.map((d, i) => <div className="slot" tabIndex={0} data-tip={`${label(d.d)}: ${num(d.n)}`}><i style={{ height: `${(d.n / max) * 100}%` }}></i>{(i === 0 || i === days - 1 || i === Math.floor(days / 2)) && <span>{label(d.d)}</span>}</div>)}</div>
       </div>
-      <details><summary>Show as a table</summary><table><thead><tr><th>Day</th><th class="n">Page reads</th></tr></thead><tbody>{[...data].reverse().map((d) => <tr><td>{label(d.d)}</td><td class="n">{num(d.n)}</td></tr>)}</tbody></table></details>
-      <div class="cols"><section><h2>Most read articles</h2>{top.length ? <table><tbody>{top.map((r) => <tr><td lang="hi"><a href={`/news/${r.slug}`}>{r.title}</a></td><td class="n">{num(r.n)}</td></tr>)}</tbody></table> : <p>No reads counted yet.</p>}</section>
-        <section><h2>Where readers come from</h2>{refs.length ? <table><tbody>{refs.map((r) => <tr><td>{r.referrer || "Direct or unknown"}</td><td class="n">{num(r.n)}</td></tr>)}</tbody></table> : <p>No visits counted yet.</p>}</section></div>
-      <p class="soft">Counted without cookies or personal data. A read counts after four seconds on screen. Known bots are left out.</p>
+      <details><summary>Show as a table</summary><table><thead><tr><th>Day</th><th className="n">Page reads</th></tr></thead><tbody>{[...data].reverse().map((d) => <tr><td>{label(d.d)}</td><td className="n">{num(d.n)}</td></tr>)}</tbody></table></details>
+      <div className="cols"><section><h2>Most read articles</h2>{top.length ? <table><tbody>{top.map((r) => <tr><td lang="hi"><a href={`/news/${r.slug}`}>{r.title}</a></td><td className="n">{num(r.n)}</td></tr>)}</tbody></table> : <p>No reads counted yet.</p>}</section>
+        <section><h2>Where readers come from</h2>{refs.length ? <table><tbody>{refs.map((r) => <tr><td>{r.referrer || "Direct or unknown"}</td><td className="n">{num(r.n)}</td></tr>)}</tbody></table> : <p>No visits counted yet.</p>}</section></div>
+      <p className="soft">Counted without cookies or personal data. A read counts after four seconds on screen. Known bots are left out.</p>
     </Desk>,
   );
 });
@@ -66,32 +67,31 @@ admin.get("/admin/agent", async (c) => {
   const stories = await all("select * from clusters where outlets>=2 and updated_at>? order by status='new' desc, outlets desc, updated_at desc limit 25", now() - 2 * 864e5);
   const runs = await all("select * from agent_runs order by id desc limit 8"), autoCats = parseList(s.autopublish_categories);
   const used = [s.agent_model_facts, s.agent_model_write];
-  return c.html(
-    <Desk title="News agent" path="/admin/agent" user={me(c)} {...notes(c)} actions={<form method="post" action="/admin/agent/run"><button disabled={agentRunning()}>{agentRunning() ? "Running" : "Run now"}</button></form>}>
-      {!config.geminiKey && <p class="msg">No Gemini key on the server yet. The agent can collect and group stories, but it cannot write drafts. Set GEMINI_API_KEY and restart.</p>}
+  return page(c, <Desk title="News agent" path="/admin/agent" user={me(c)} {...notes(c)} actions={<form method="post" action="/admin/agent/run"><button disabled={agentRunning()}>{agentRunning() ? "Running" : "Run now"}</button></form>}>
+      {!config.geminiKey && <p className="msg">No Gemini key on the server yet. The agent can collect and group stories, but it cannot write drafts. Set GEMINI_API_KEY and restart.</p>}
       <p>{s.agent_enabled === "1" ? `Runs every ${s.agent_interval_min} minutes.` : "Not running on a schedule."} Gemini calls today: {await usedToday(used[0])} of {s.agent_daily_calls} for finding facts, {await usedToday(used[1])} of {s.agent_daily_calls} for writing.</p>
       <h2>Stories reported by several outlets</h2>
-      {stories.length ? <div class="scroll"><table><thead><tr><th>Story</th><th class="n">Outlets</th><th>State</th><th></th></tr></thead><tbody>{stories.map((x) => <tr>
-        <td lang="hi">{x.title}{x.note && <span class="soft" lang="en"> {x.note}</span>}</td><td class="n">{x.outlets}</td><td>{({ new: "Waiting", drafted: "Drafted", thin: "Left", dismissed: "Dismissed" } as any)[x.status]}</td>
-        <td>{x.article_id ? <a href={`/workspace/edit/${x.article_id}`}>Open draft</a> : x.status !== "dismissed" && <form class="inline" method="post" action={`/admin/agent/story/${x.id}`}><button class="quiet" name="do" value="draft" disabled={!config.geminiKey}>Draft</button><button class="quiet" name="do" value="dismiss">Dismiss</button></form>}</td></tr>)}</tbody></table></div> : <p>No shared stories yet. Press Run now to read the feeds.</p>}
+      {stories.length ? <div className="scroll"><table><thead><tr><th>Story</th><th className="n">Outlets</th><th>State</th><th></th></tr></thead><tbody>{stories.map((x) => <tr>
+        <td lang="hi">{x.title}{x.note && <span className="soft" lang="en"> {x.note}</span>}</td><td className="n">{x.outlets}</td><td>{({ new: "Waiting", drafted: "Drafted", thin: "Left", dismissed: "Dismissed" } as any)[x.status]}</td>
+        <td>{x.article_id ? <a href={`/workspace/edit/${x.article_id}`}>Open draft</a> : x.status !== "dismissed" && <form className="inline" method="post" action={`/admin/agent/story/${x.id}`}><button className="quiet" name="do" value="draft" disabled={!config.geminiKey}>Draft</button><button className="quiet" name="do" value="dismiss">Dismiss</button></form>}</td></tr>)}</tbody></table></div> : <p>No shared stories yet. Press Run now to read the feeds.</p>}
       <h2>Outlets</h2>
-      <p class="soft">The agent reads RSS feeds and obeys each site's robots.txt. Turn on full pages only for outlets whose terms allow it. Pages marked as paid are always skipped.</p>
-      <div class="scroll"><table><thead><tr><th>Outlet and feed</th><th>Last read</th><th class="n">Stories kept</th><th></th></tr></thead><tbody>{feeds.map((f) => <tr>
-        <td><b lang="hi">{f.outlet}</b><br /><span class="soft url">{f.url}</span>{f.last_error && <span class="bad">{f.last_error}</span>}</td><td>{when(f.last_ok_at)}</td><td class="n">{f.items}</td>
-        <td><form class="inline" method="post" action={`/admin/agent/feed/${f.id}`}><button class="quiet" name="do" value="test">Read now</button><button class="quiet" name="do" value="toggle">{f.enabled ? "Pause" : "Resume"}</button><button class="quiet" name="do" value="pages">{f.read_pages ? "Feed only" : "Read full pages"}</button><button class="quiet danger" name="do" value="delete">Remove</button></form></td></tr>)}</tbody></table></div>
-      <form class="card row" method="post" action="/admin/agent/feed"><Field label="Outlet name" name="outlet" required lang="hi" /><Field label="RSS address" name="url" type="url" required placeholder="https://" /><button>Add outlet</button></form>
+      <p className="soft">The agent reads RSS feeds and obeys each site's robots.txt. Turn on full pages only for outlets whose terms allow it. Pages marked as paid are always skipped.</p>
+      <div className="scroll"><table><thead><tr><th>Outlet and feed</th><th>Last read</th><th className="n">Stories kept</th><th></th></tr></thead><tbody>{feeds.map((f) => <tr>
+        <td><b lang="hi">{f.outlet}</b><br /><span className="soft url">{f.url}</span>{f.last_error && <span className="bad">{f.last_error}</span>}</td><td>{when(f.last_ok_at)}</td><td className="n">{f.items}</td>
+        <td><form className="inline" method="post" action={`/admin/agent/feed/${f.id}`}><button className="quiet" name="do" value="test">Read now</button><button className="quiet" name="do" value="toggle">{f.enabled ? "Pause" : "Resume"}</button><button className="quiet" name="do" value="pages">{f.read_pages ? "Feed only" : "Read full pages"}</button><button className="quiet danger" name="do" value="delete">Remove</button></form></td></tr>)}</tbody></table></div>
+      <form className="card row" method="post" action="/admin/agent/feed"><Field label="Outlet name" name="outlet" required lang="hi" /><Field label="RSS address" name="url" type="url" required placeholder="https://" /><button>Add outlet</button></form>
       <h2>Settings</h2>
-      <form class="card" method="post" action="/admin/agent/settings">
+      <form className="card" method="post" action="/admin/agent/settings">
         <Toggle label="Run on a schedule" name="agent_enabled" on={s.agent_enabled === "1"} hint="Drafts go to Review. Nothing is published by this switch." />
-        <div class="cols">{AGENT_FIELDS.map(([k, l, min, max, hint]) => <Field label={l} name={k} type="number" min={min} max={max} value={s[k]} hint={hint} required />)}
+        <div className="cols">{AGENT_FIELDS.map(([k, l, min, max, hint]) => <Field label={l} name={k} type="number" min={min} max={max} value={s[k]} hint={hint} required />)}
           <Field label="Model that finds facts" name="agent_model_facts" value={s.agent_model_facts} required /><Field label="Model that writes" name="agent_model_write" value={s.agent_model_write} required /></div>
         <fieldset><legend>Publish without review</legend>
           <Toggle label="Let the agent publish some drafts by itself" name="autopublish" on={s.autopublish === "1"} hint="Off by default. Google's ad policy names automatically generated content without manual review as something it does not allow ads on, so this can cost the site its ads and search ranking." />
           <p>Even when on, a draft waits for an editor if the subject is sensitive, the reports disagree, a number is unsupported, or the wording is too close to a source.</p>
-          <div class="cols"><Field label="Outlets needed" name="autopublish_min_outlets" type="number" min={3} max={10} value={s.autopublish_min_outlets} required /><Field label="Most in 24 hours" name="autopublish_daily" type="number" min={1} max={50} value={s.autopublish_daily} required /></div>
-          <p>Sections where it is allowed</p><div class="checks">{(await categories()).map((k) => <label class="toggle"><input type="checkbox" name="autopublish_categories" value={k.slug} checked={autoCats.includes(k.slug)} /><span lang="hi">{k.name}</span></label>)}</div>
+          <div className="cols"><Field label="Outlets needed" name="autopublish_min_outlets" type="number" min={3} max={10} value={s.autopublish_min_outlets} required /><Field label="Most in 24 hours" name="autopublish_daily" type="number" min={1} max={50} value={s.autopublish_daily} required /></div>
+          <p>Sections where it is allowed</p><div className="checks">{(await categories()).map((k) => <label className="toggle"><input type="checkbox" name="autopublish_categories" value={k.slug} defaultChecked={autoCats.includes(k.slug)} /><span lang="hi">{k.name}</span></label>)}</div>
         </fieldset>
-        <button>Save agent settings</button> <button class="quiet" formaction="/admin/agent/models" formnovalidate>Test the Gemini key</button>
+        <div className="acts"><button>Save agent settings</button> <button className="quiet" formAction="/admin/agent/models" formNoValidate>Test the Gemini key</button></div>
       </form>
       <h2>Recent runs</h2>
       {runs.length ? runs.map((r) => <details><summary>{when(r.started_at)}: {r.finished_at ? `${r.fetched} feeds read, ${r.new_items} new reports, ${r.drafted} drafts${r.published ? `, ${r.published} published` : ""}` : "running or interrupted"}</summary><pre lang="hi">{r.log || "No problems."}</pre></details>) : <p>The agent has not run yet.</p>}
@@ -149,15 +149,14 @@ admin.get("/admin/users", async (c) => {
   const q = (c.req.query("q") ?? "").trim();
   const rows = await all("select id,email,name,role,disabled,email_verified,created_at,last_login_at from users where ?='' or email like ? or name like ? order by role='reader', created_at desc limit 200", q, `%${q}%`, `%${q}%`);
   const inv = await all("select email,role,expires_at from invites where used_at is null and expires_at>? order by created_at desc", now());
-  return c.html(
-    <Desk title="Users" path="/admin/users" user={me(c)} {...notes(c)}>
-      <form class="card row" method="post" action="/admin/users/invite"><Field label="Email" name="email" type="email" required /><div class="field"><label for="f-role">Role</label><select id="f-role" name="role">{["writer", "editor", "admin"].map((r) => <option>{r}</option>)}</select></div><button>Create invite</button></form>
-      <p class="soft">Writers submit work for review. Editors review and publish. Admins also manage people, the agent and settings.</p>
+  return page(c, <Desk title="Users" path="/admin/users" user={me(c)} {...notes(c)}>
+      <form className="card row" method="post" action="/admin/users/invite"><Field label="Email" name="email" type="email" required /><Pick label="Role" name="role" value="writer" options={["writer", "editor", "admin"].map((r) => [r, r])} /><button>Create invite</button></form>
+      <p className="soft">Writers submit work for review. Editors review and publish. Admins also manage people, the agent and settings.</p>
       {inv.length > 0 && <><h2>Open invites</h2><table><tbody>{inv.map((i) => <tr><td>{i.email}</td><td>{i.role}</td><td>Until {when(i.expires_at)}</td></tr>)}</tbody></table></>}
-      <div class="bar"><h2>People</h2><form><input type="search" name="q" value={q} placeholder="Find by name or email" aria-label="Find by name or email" /></form></div>
-      <div class="scroll"><table><thead><tr><th>Person</th><th>Role</th><th>Last sign-in</th><th></th></tr></thead><tbody>{rows.map((u) => <tr><td><b>{u.name}</b><br /><span class="soft">{u.email}{!u.email_verified && ", email not confirmed"}</span></td>
-        <td><form class="inline" method="post" action={`/admin/users/${u.id}`}><select name="role" aria-label={`Role of ${u.name}`}>{ROLES.map((r) => <option selected={r === u.role}>{r}</option>)}</select><button class="quiet" name="do" value="role">Change</button></form></td><td>{when(u.last_login_at)}</td>
-        <td><form method="post" action={`/admin/users/${u.id}`}><button class={`quiet${u.disabled ? "" : " danger"}`} name="do" value="disable">{u.disabled ? "Allow again" : "Block"}</button></form></td></tr>)}</tbody></table></div>
+      <div className="bar"><h2>People</h2><form><input type="search" name="q" defaultValue={q} placeholder="Find by name or email" aria-label="Find by name or email" /></form></div>
+      <div className="scroll"><table><thead><tr><th>Person</th><th>Role</th><th>Last sign-in</th><th></th></tr></thead><tbody>{rows.map((u) => <tr><td><b>{u.name}</b><br /><span className="soft">{u.email}{!u.email_verified && ", email not confirmed"}</span></td>
+        <td><form className="inline" method="post" action={`/admin/users/${u.id}`}><select name="role" defaultValue={u.role} aria-label={`Role of ${u.name}`}>{ROLES.map((r) => <option key={r}>{r}</option>)}</select><button className="quiet" name="do" value="role">Change</button></form></td><td>{when(u.last_login_at)}</td>
+        <td><form method="post" action={`/admin/users/${u.id}`}><button className={`quiet${u.disabled ? "" : " danger"}`} name="do" value="disable">{u.disabled ? "Allow again" : "Block"}</button></form></td></tr>)}</tbody></table></div>
     </Desk>,
   );
 });
@@ -168,7 +167,7 @@ admin.post("/admin/users/invite", async (c) => {
   const sent = await sendMail(email, `${s.site_name}: टीम में आपका न्योता`, mailLayout(s.site_name, `<p>आपको ${s.site_name} की टीम में जुड़ने का न्योता मिला है।</p><p><a href="${link}">खाता शुरू करें</a></p><p>यह लिंक 7 दिन तक चलेगा।</p>`), { secret: link });
   await audit(me(c).id, "user.invite", email, role);
   // Shown once and never put in an address bar or log.
-  return c.html(<Desk title="Invite created" path="/admin/users" user={me(c)}><p>{sent ? `Sent to ${email}.` : `Email is not set up, so send this link to ${email} yourself.`} It works once, for 7 days.</p><p class="card url">{link}</p><p><a href="/admin/users">Back to users</a></p></Desk>);
+  return page(c, <Desk title="Invite created" path="/admin/users" user={me(c)}><p>{sent ? `Sent to ${email}.` : `Email is not set up, so send this link to ${email} yourself.`} It works once, for 7 days.</p><p className="card url">{link}</p><p><a href="/admin/users">Back to users</a></p></Desk>);
 });
 admin.post("/admin/users/:id", async (c) => {
   const b = await body(c), u = await one("select * from users where id=?", Number(c.req.param("id"))); if (!u) return go(c, "/admin/users");
@@ -187,20 +186,19 @@ async function digest(subject: string, intro: string, token: string) {
   const s = await settings(); let items = await listPublished("a.is_sample=0 and a.published_at>?", [now() - 26 * 3600e3], 8);
   if (!items.length) items = await listPublished("a.is_sample=0", [], 8);
   const stop = `${config.siteUrl}/newsletter/unsubscribe/${token}`;
-  return { count: items.length, stop, html: mailLayout(s.site_name, `<h1 style="font-size:22px;line-height:1.4">${escapeHtml(subject)}</h1>${intro ? `<p>${escapeHtml(intro)}</p>` : ""}${items.map((a) => `<p style="margin:22px 0 0"><a href="${articleUrl(a)}" style="color:#22142a;font-size:18px;font-weight:700;text-decoration:none">${escapeHtml(a.title)}</a><br>${escapeHtml(a.dek)}</p>`).join("")}<p style="margin-top:32px;font-size:13px;color:#66586e">आपने ${s.site_name} का न्यूज़लेटर चुना था। <a href="${stop}">इसे बंद करें</a>${s.publisher_address ? `<br>${escapeHtml(s.publisher_address)}` : ""}</p>`) };
+  return { count: items.length, stop, html: mailLayout(s.site_name, `<h1 style="font-size:22px;line-height:1.4">${escapeHtml(subject)}</h1>${intro ? `<p>${escapeHtml(intro)}</p>` : ""}${items.map((a) => `<p style="margin:22px 0 0"><a href="${articleUrl(a)}" style="color:#141b2d;font-size:18px;font-weight:700;text-decoration:none">${escapeHtml(a.title)}</a><br>${escapeHtml(a.dek)}</p>`).join("")}<p style="margin-top:32px;font-size:13px;color:#535d76">आपने ${s.site_name} का न्यूज़लेटर चुना था। <a href="${stop}">इसे बंद करें</a>${s.publisher_address ? `<br>${escapeHtml(s.publisher_address)}` : ""}</p>`) };
 }
 let sending = false;
 admin.get("/admin/newsletter", async (c) => {
   const n = Number((await one("select count(*) n from subscribers where status='active'"))!.n), past = await all("select * from newsletters order by id desc limit 20");
   const today = new Date().toLocaleDateString("hi-IN-u-nu-latn", { timeZone: "Asia/Kolkata", day: "numeric", month: "long" });
   const subject = c.req.query("subject") ?? `${today} की बड़ी ख़बरें`, intro = c.req.query("intro") ?? "", d = await digest(subject, intro, "preview");
-  return c.html(
-    <Desk title="Newsletter" path="/admin/newsletter" user={me(c)} {...notes(c)}>
-      {!emailReady() && <p class="msg">Email is not set up, so nothing can be sent. Set SMTP_URL and MAIL_FROM on the server.</p>}
+  return page(c, <Desk title="Newsletter" path="/admin/newsletter" user={me(c)} {...notes(c)}>
+      {!emailReady() && <p className="msg">Email is not set up, so nothing can be sent. Set SMTP_URL and MAIL_FROM on the server.</p>}
       <p>{num(n)} confirmed readers. The letter lists the newest stories from the last day.</p>
-      <form class="card" method="post" action="/admin/newsletter"><Field label="Subject" name="subject" value={subject} required lang="hi" /><Field label="Opening line" name="intro" value={intro} lang="hi" />
-        <button class="quiet" formaction="/admin/newsletter" formmethod="get">Refresh preview</button> <button class="quiet" name="do" value="test">Send a test to me</button> <button name="do" value="send" disabled={!emailReady() || !n || !d.count || sending}>Send to {num(n)} readers</button></form>
-      <h2>Preview</h2><div class="card mail" lang="hi">{raw(d.html)}</div>
+      <form className="card" method="post" action="/admin/newsletter"><Field label="Subject" name="subject" value={subject} required lang="hi" /><Field label="Opening line" name="intro" value={intro} lang="hi" />
+        <div className="acts"><button className="quiet" formAction="/admin/newsletter" formMethod="get">Refresh preview</button> <button className="quiet" name="do" value="test">Send a test to me</button> <button name="do" value="send" disabled={!emailReady() || !n || !d.count || sending}>Send to {num(n)} readers</button></div></form>
+      <h2>Preview</h2><Raw className="card mail" html={d.html} />
       {past.length > 0 && <><h2>Sent</h2><table><tbody>{past.map((p) => <tr><td lang="hi">{p.subject}</td><td>{when(p.created_at)}</td><td>{p.sent_count} sent{p.failed_count ? `, ${p.failed_count} failed` : ""}</td></tr>)}</tbody></table></>}
       <p><a href="/admin/newsletter/subscribers.csv">Download readers as CSV</a></p>
     </Desk>,
@@ -229,20 +227,19 @@ admin.get("/admin/newsletter/subscribers.csv", async (c) => { await audit(me(c).
 /* ---------- messages ---------- */
 admin.get("/admin/messages", async (c) => {
   const rows = await all("select * from messages order by handled, id desc limit 200");
-  return c.html(<Desk title="Messages" path="/admin/messages" user={me(c)}>{rows.length ? rows.map((m) => <article class="card"><p><b>{m.name}</b> <a href={`mailto:${m.email}`}>{m.email}</a> <span class="chip">{m.topic}</span> <span class="soft">{when(m.created_at)}</span></p><p style="white-space:pre-wrap">{m.body}</p><form method="post" action={`/admin/messages/${m.id}`}><button class="quiet">{m.handled ? "Mark as open" : "Mark as handled"}</button></form></article>) : <p>No messages from readers yet.</p>}</Desk>);
+  return page(c, <Desk title="Messages" path="/admin/messages" user={me(c)}>{rows.length ? rows.map((m) => <article className="card"><p><b>{m.name}</b> <a href={`mailto:${m.email}`}>{m.email}</a> <span className="chip">{m.topic}</span> <span className="soft">{when(m.created_at)}</span></p><p style={{ whiteSpace: "pre-wrap" }}>{m.body}</p><form method="post" action={`/admin/messages/${m.id}`}><button className="quiet">{m.handled ? "Mark as open" : "Mark as handled"}</button></form></article>) : <p>No messages from readers yet.</p>}</Desk>);
 });
 admin.post("/admin/messages/:id", async (c) => { await run("update messages set handled=1-handled where id=?", Number(c.req.param("id"))); return go(c, "/admin/messages"); });
 
 /* ---------- ads and settings ---------- */
 admin.get("/admin/ads", async (c) => {
   const s = await settings();
-  return c.html(
-    <Desk title="Ads" path="/admin/ads" user={me(c)} {...notes(c)}>
-      <form class="card" method="post" action="/admin/ads">
+  return page(c, <Desk title="Ads" path="/admin/ads" user={me(c)} {...notes(c)}>
+      <form className="card" method="post" action="/admin/ads">
         <Field label="AdSense publisher ID" name="ads_publisher" value={s.ads_publisher} placeholder="ca-pub-0000000000000000" pattern="ca-pub-[0-9]{16}" hint="Saving this also fills in /ads.txt." />
         <Toggle label="Show ads" name="ads_enabled" on={s.ads_enabled === "1"} hint="Turn on after Google approves this site in AdSense." />
-        <h2>Ad unit numbers</h2><p class="soft">Copy each number from AdSense, Ads, By ad unit. A place without a number shows nothing.</p>
-        <div class="cols">{[["ads_slot_home", "Home page, below the lead"], ["ads_slot_feed", "In lists, after the sixth story"], ["ads_slot_article", "Inside long articles"], ["ads_slot_end", "After an article"]].map(([k, l]) => <Field label={l} name={k} value={s[k]} inputmode="numeric" pattern="[0-9]{6,16}" />)}</div>
+        <h2>Ad unit numbers</h2><p className="soft">Copy each number from AdSense, Ads, By ad unit. A place without a number shows nothing.</p>
+        <div className="cols">{[["ads_slot_home", "Home page, below the lead"], ["ads_slot_feed", "In lists, after the sixth story"], ["ads_slot_article", "Inside long articles"], ["ads_slot_end", "After an article"]].map(([k, l]) => <Field label={l} name={k} value={s[k]} inputMode="numeric" pattern="[0-9]{6,16}" />)}</div>
         <button>Save ad settings</button>
       </form>
       <h2>What keeps this within AdSense rules</h2>
@@ -261,14 +258,13 @@ admin.post("/admin/ads", async (c) => {
 const SITE: [string, string, string?][] = [["site_name", "Site name"], ["site_name_en", "Name in English"], ["tagline", "Tagline"], ["site_description", "Description for search engines"], ["desk_name", "Byline for desk articles"], ["contact_email", "Public contact email"], ["publisher_name", "Publisher's legal name", "Google News expects readers to be able to see who runs the site."], ["publisher_address", "Publisher's address"], ["grievance_name", "Grievance officer's name", "India's IT Rules ask digital news publishers to name one."], ["grievance_email", "Grievance officer's email"]];
 admin.get("/admin/settings", async (c) => {
   const s = await settings(), samples = Number((await one("select count(*) n from articles where is_sample=1"))!.n);
-  return c.html(
-    <Desk title="Settings" path="/admin/settings" user={me(c)} {...notes(c)}>
-      <form class="card" method="post" action="/admin/settings"><div class="cols">{SITE.map(([k, l, h]) => <Field label={l} name={k} value={s[k]} hint={h} lang="hi" />)}</div>
+  return page(c, <Desk title="Settings" path="/admin/settings" user={me(c)} {...notes(c)}>
+      <form className="card" method="post" action="/admin/settings"><div className="cols">{SITE.map(([k, l, h]) => <Field label={l} name={k} value={s[k]} hint={h} lang="hi" />)}</div>
         <Toggle label="Keep the site out of search engines" name="noindex" on={s.noindex === "1"} hint="On until launch. Turn it off once the sample articles are gone and real ones are up." />
         <Toggle label="Show source outlets under AI-assisted articles" name="show_sources" on={s.show_sources === "1"} hint="Off by default. Google's spam policy lists republishing other sites' content without adding value or citing the source as scraping, so turning this on is safer for search." />
         <Toggle label="Label AI-assisted articles" name="show_ai_label" on={s.show_ai_label === "1"} hint="When off, readers can still find out from the Editorial policy page, linked under every article." />
         <button>Save settings</button></form>
-      {samples > 0 && <form class="card" method="post" action="/admin/samples"><h2>Sample articles</h2><p>{samples} sample articles are on the site. They stay out of the sitemap, RSS and newsletter.</p><button class="quiet danger">Delete all sample articles</button></form>}
+      {samples > 0 && <form className="card" method="post" action="/admin/samples"><h2>Sample articles</h2><p>{samples} sample articles are on the site. They stay out of the sitemap, RSS and newsletter.</p><button className="quiet danger">Delete all sample articles</button></form>}
     </Desk>,
   );
 });
@@ -288,18 +284,17 @@ admin.post("/admin/samples", async (c) => {
 /* ---------- logs and backup ---------- */
 admin.get("/admin/audit", async (c) => {
   const q = (c.req.query("q") ?? "").trim(), rows = await all("select x.*,u.name from audit x left join users u on u.id=x.user_id where ?='' or x.action like ? or x.target like ? or u.name like ? order by x.id desc limit 300", q, `%${q}%`, `%${q}%`, `%${q}%`);
-  return c.html(<Desk title="Audit log" path="/admin/audit" user={me(c)}><form class="bar"><input type="search" name="q" value={q} placeholder="Find an action or person" aria-label="Find an action or person" /></form><div class="scroll"><table><thead><tr><th>When</th><th>Who</th><th>What</th><th>Details</th></tr></thead><tbody>{rows.map((r) => <tr><td>{when(r.created_at)}</td><td>{r.name ?? "System"}</td><td>{r.action.replace(/[._]/g, " ")} <span class="soft">{r.target}</span></td><td>{r.detail}</td></tr>)}</tbody></table></div></Desk>);
+  return page(c, <Desk title="Audit log" path="/admin/audit" user={me(c)}><form className="bar"><input type="search" name="q" defaultValue={q} placeholder="Find an action or person" aria-label="Find an action or person" /></form><div className="scroll"><table><thead><tr><th>When</th><th>Who</th><th>What</th><th>Details</th></tr></thead><tbody>{rows.map((r) => <tr><td>{when(r.created_at)}</td><td>{r.name ?? "System"}</td><td>{r.action.replace(/[._]/g, " ")} <span className="soft">{r.target}</span></td><td>{r.detail}</td></tr>)}</tbody></table></div></Desk>);
 });
 admin.get("/admin/email", async (c) => {
   const rows = await all("select * from outbox order by id desc limit 200");
-  return c.html(<Desk title="Email log" path="/admin/email" user={me(c)}>{!emailReady() && <p class="msg">Email is not set up. Messages are listed here but not sent. Sign-in codes appear in the server log.</p>}<div class="scroll"><table><thead><tr><th>When</th><th>To</th><th>Subject</th><th>Result</th></tr></thead><tbody>{rows.map((r) => <tr><td>{when(r.created_at)}</td><td>{r.to_email}</td><td lang="hi">{r.subject}</td><td>{({ sent: "Sent", failed: "Failed", not_sent: "Not sent" } as any)[r.status]} <span class="bad">{r.error}</span></td></tr>)}</tbody></table></div></Desk>);
+  return page(c, <Desk title="Email log" path="/admin/email" user={me(c)}>{!emailReady() && <p className="msg">Email is not set up. Messages are listed here but not sent. Sign-in codes appear in the server log.</p>}<div className="scroll"><table><thead><tr><th>When</th><th>To</th><th>Subject</th><th>Result</th></tr></thead><tbody>{rows.map((r) => <tr><td>{when(r.created_at)}</td><td>{r.to_email}</td><td lang="hi">{r.subject}</td><td>{({ sent: "Sent", failed: "Failed", not_sent: "Not sent" } as any)[r.status]} <span className="bad">{r.error}</span></td></tr>)}</tbody></table></div></Desk>);
 });
 export const BACKUP_TABLES = ["settings", "categories", "users", "series", "media", "articles", "versions", "corrections", "bookmarks", "subscribers", "newsletters", "messages", "views", "page_views", "audit", "feeds"];
-admin.get("/admin/backup", async (c) => c.html(
-  <Desk title="Backup" path="/admin/backup" user={me(c)}>
-    <div class="card"><h2>Full backup</h2><p>Articles with history, images, users, readers, settings and logs in one JSON file. Passwords and sign-ins are left out, so staff reset their passwords after a restore.</p><p class="soft">The file contains email addresses. Keep it private.</p><a class="button" href="/admin/backup/full.json">Download backup</a></div>
-    <div class="card"><h2>Articles only</h2><p>A spreadsheet of every article with its text.</p><a class="button quiet" href="/admin/backup/articles.csv">Download articles as CSV</a></div>
-    <div class="card"><h2>Restore</h2><p>On a server with an empty database, run <code>npm run restore -- backup.json</code>.</p></div>
+admin.get("/admin/backup", async (c) => page(c, <Desk title="Backup" path="/admin/backup" user={me(c)}>
+    <div className="card"><h2>Full backup</h2><p>Articles with history, images, users, readers, settings and logs in one JSON file. Passwords and sign-ins are left out, so staff reset their passwords after a restore.</p><p className="soft">The file contains email addresses. Keep it private.</p><a className="button" href="/admin/backup/full.json">Download backup</a></div>
+    <div className="card"><h2>Articles only</h2><p>A spreadsheet of every article with its text.</p><a className="button quiet" href="/admin/backup/articles.csv">Download articles as CSV</a></div>
+    <div className="card"><h2>Restore</h2><p>On a server with an empty database, run <code>npm run restore -- backup.json</code>.</p></div>
   </Desk>,
 ));
 admin.get("/admin/backup/full.json", async (c) => {
