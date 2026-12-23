@@ -10,7 +10,7 @@ $("#theme")?.addEventListener("click", () => {
 });
 
 /* Brings the current section into view in the scrolling row. */
-const chip = $(".chips [aria-current]");
+const chip = $(".sections [aria-current]");
 if (chip) chip.parentElement.scrollLeft = chip.offsetLeft - chip.parentElement.offsetLeft - 16;
 
 /* Bookmarks: on the account when signed in, otherwise in this browser. */

@@ -73,8 +73,8 @@ On Gemini's free tier, Google may use what is sent to it to improve its products
 
 ## Where things are
 
-`src/agent` feeds, grouping, Gemini. `src/routes` pages. `src/views` layout and schema markup. `src/client/editor.ts` the composer. `src/db.ts` tables and default settings. `src/platform` the few things that differ between Node and Cloudflare, `src/index.ts` and `src/worker.ts` their starting points. Fonts are Mukta for all text and Poppins for the Latest News wordmark, under the licences in `public/fonts`.
+`src/agent` feeds, grouping, Gemini. `src/routes` pages. `src/views` layout and schema markup. `src/client/editor.ts` the composer. `src/db.ts` tables and default settings. `src/platform` the few things that differ between Node and Cloudflare, `src/index.ts` and `src/worker.ts` their starting points. Fonts are Anek Devanagari (narrowed to 88% width) for headlines, menus and the Latest News wordmark, and Tiro Devanagari Hindi for article text, under the licences in `public/fonts`.
 
 ## Design
 
-Pages are React components rendered on the server with the [Astryx](https://www.npmjs.com/package/@astryxdesign/core) component library. Readers download no React. Colours, type and corner sizes live in `src/theme/khabarTheme.ts`: change them there, then run `npm run build:theme` and `npm run build`. Page styles are in `src/styles`, and `npm run build` writes them to `public/css`. Stories without a photo get a quiet panel with their section's symbol from `src/views/art.tsx`.
+Pages are React components rendered on the server with the [Astryx](https://www.npmjs.com/package/@astryxdesign/core) component library. Readers download no React. Colours, type and corner sizes live in `src/theme/khabarTheme.ts`: change them there, then run `npm run build:theme` and `npm run build`. Page styles are in `src/styles`, and `npm run build` writes them to `public/css`. Section titles and the menu hang from a line that continues the top stroke of the Hindi letters. Its position in `src/styles/site.css` is measured from the Anek font, so measure again if the font changes. Pages work with or without photos: a lead story without one gets a larger headline.

@@ -15,6 +15,13 @@
   "triggers": { "crons": ["*/5 * * * *"] },
   "observability": { "enabled": true },
   "vars": { "NODE_ENV": "production", "SITE_URL": "https://latestnews.naivebit.com" },
+  // Each pull request gets a trial copy with its own empty database. It has no keys or schedule, and its pages name the live site as the original.
+  "previews": {
+    "durable_objects": { "bindings": [{ "name": "SITE", "class_name": "Site" }] },
+    "version_metadata": { "binding": "VERSION" },
+    "observability": { "enabled": true },
+    "vars": { "NODE_ENV": "production", "SITE_URL": "https://latestnews.naivebit.com" }
+  },
   // Settings added in the Cloudflare dashboard survive a deploy.
   "keep_vars": true
 }
