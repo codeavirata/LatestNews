@@ -4,3 +4,5 @@ data/
 public/js/editor.js
 public/css/
 *.log
+.wrangler/
+.dev.vars

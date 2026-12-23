@@ -26,9 +26,22 @@ The first start prints a link in the terminal for creating the admin account. `n
 
 ## Put it online
 
+### Cloudflare
+
+`wrangler.jsonc` holds the setup. One Worker serves the files in `public` and keeps signed-out pages for a minute. Everything else runs in one Durable Object with its own SQLite database, which also stores the images. A cron trigger runs the agent and scheduled publishing every five minutes. No D1, KV or R2 is needed. It is built to fit the free plan: Workers there get 10 ms of processing per request, but [Durable Objects get 30 seconds](https://developers.cloudflare.com/durable-objects/platform/limits/). The free plan also stops at 100,000 requests a day.
+
+1. In the Cloudflare dashboard open Workers & Pages, Create, Import a repository, and pick this one. Name it `latestnews`. Leave the build command empty and use `npx wrangler deploy` as the deploy command. Every push to the chosen branch then deploys.
+2. The first deploy adds the address `latestnews.naivebit.com`. It changes no other record.
+3. In the Worker's Settings, Variables and Secrets, add the settings from the table below as secrets, except `SITE_URL` and `TRUST_PROXY`, plus `CRON_SECRET`: any long random text.
+4. Get the first admin's link, which works once: `curl -X POST -H "Authorization: Bearer <CRON_SECRET>" https://latestnews.naivebit.com/setup/admin`
+
+`npm run cf:dev` runs the same setup on your computer. The Durable Object can be [restored to any point in the last 30 days](https://developers.cloudflare.com/durable-objects/api/sqlite-storage-api/), and Admin > Backup downloads a copy.
+
+### Any Node host
+
 The site is one Node process. It fits any host that runs a container or Node and keeps a disk, using the `Dockerfile`. Mount a disk at `/app/data`. On a host without a disk, create a [Turso](https://turso.tech) database and set `DATABASE_URL` and `DATABASE_AUTH_TOKEN`.
 
-Run one instance only: rate limits and the agent's lock live in memory. If the host puts idle apps to sleep, have a scheduler call `POST /cron/tick` every few minutes with `Authorization: Bearer <CRON_SECRET>`.
+Run one instance only: the agent's lock lives in memory. If the host puts idle apps to sleep, have a scheduler call `POST /cron/tick` every few minutes with `Authorization: Bearer <CRON_SECRET>`.
 
 Point `latestnews.naivebit.com` at the host with a DNS record, and set these on the server:
 
@@ -60,7 +73,7 @@ On Gemini's free tier, Google may use what is sent to it to improve its products
 
 ## Where things are
 
-`src/agent` feeds, grouping, Gemini. `src/routes` pages. `src/views` layout and schema markup. `src/client/editor.ts` the composer. `src/db.ts` tables and default settings. Fonts are Mukta for all text and Poppins for the Latest News wordmark, under the licences in `public/fonts`.
+`src/agent` feeds, grouping, Gemini. `src/routes` pages. `src/views` layout and schema markup. `src/client/editor.ts` the composer. `src/db.ts` tables and default settings. `src/platform` the few things that differ between Node and Cloudflare, `src/index.ts` and `src/worker.ts` their starting points. Fonts are Mukta for all text and Poppins for the Latest News wordmark, under the licences in `public/fonts`.
 
 ## Design
 

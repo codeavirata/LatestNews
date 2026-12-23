@@ -3,7 +3,7 @@ import { config } from "../config.ts";
 import { now, run } from "../db.ts";
 import { plain } from "./text.ts";
 
-const transport = config.smtpUrl ? nodemailer.createTransport(config.smtpUrl) : null;
+const transport = config.smtpUrl ? nodemailer.createTransport(config.smtpUrl, { from: config.mailFrom }) : null;
 export const emailReady = () => !!transport && !!config.mailFrom;
 
 /** Sends a message, or records it in the email log when no mail server is set. */

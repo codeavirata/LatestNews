@@ -202,7 +202,7 @@ export async function articlePage(c: Context<Env>, a: Row, preview = false) {
 
 /* ---------- reads, bookmarks, newsletter, contact ---------- */
 pub.post("/api/view", async (c) => {
-  if (limited(`view:${clientIp(c)}`, 60, 60e3) || /bot|crawl|spider|headless/i.test(c.req.header("user-agent") ?? "bot")) return c.body(null, 204);
+  if ((await limited(`view:${clientIp(c)}`, 60, 60e3)) || /bot|crawl|spider|headless/i.test(c.req.header("user-agent") ?? "bot")) return c.body(null, 204);
   const b = ((await c.req.json().catch(() => null)) ?? {}) as any;
   const path = String(b.path ?? "").slice(0, 200), ref = /^[a-z0-9.-]{3,100}$/i.test(b.ref ?? "") ? String(b.ref).toLowerCase().replace(/^www\./, "") : "";
   const day = dayKey();
@@ -256,7 +256,7 @@ export async function subscribe(email: string, site: string) {
 pub.post("/newsletter", async (c) => {
   const b = await c.req.parseBody(), email = String(b.email ?? "").trim().toLowerCase(), s = await settings();
   const ok = validEmail(email);
-  if (ok && !b.website && !limited(`nl:${clientIp(c)}`, 5, 3600e3)) await subscribe(email, s.site_name);
+  if (ok && !b.website && !(await limited(`nl:${clientIp(c)}`, 5, 3600e3))) await subscribe(email, s.site_name);
   return page(c, <Note title={ok ? "अपना ईमेल देखें" : "ईमेल सही नहीं है"} user={c.get("user")} path="/newsletter"><p>{ok ? "हमने एक पुष्टि का लिंक भेजा है। उसे दबाते ही न्यूज़लेटर शुरू हो जाएगा।" : "पता जांचकर दोबारा लिखें, जैसे naam@example.com"}</p></Note>, ok ? 200 : 400);
 });
 // Links in email open a page with a button, because mail scanners follow links by themselves.
@@ -294,7 +294,7 @@ pub.get("/contact", async (c) => {
 });
 pub.post("/contact", async (c) => {
   const b = await c.req.parseBody(), g = (k: string, n: number) => String(b[k] ?? "").trim().slice(0, n);
-  if (!b.website && g("name", 100) && validEmail(g("email", 200)) && g("body", 5000) && !limited(`contact:${clientIp(c)}`, 5, 3600e3))
+  if (!b.website && g("name", 100) && validEmail(g("email", 200)) && g("body", 5000) && !(await limited(`contact:${clientIp(c)}`, 5, 3600e3)))
     await run("insert into messages(name,email,topic,body,created_at) values(?,?,?,?,?)", g("name", 100), g("email", 200), ["correction", "copyright", "grievance"].includes(g("topic", 20)) ? g("topic", 20) : "general", g("body", 5000), now());
   return c.redirect("/contact?sent=1", 303);
 });

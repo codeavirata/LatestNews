@@ -1,26 +1,13 @@
-import { createClient, type InValue, type Client } from "@libsql/client";
-import { mkdirSync } from "node:fs";
-import { dirname } from "node:path";
-import { config } from "./config.ts";
-
-if (config.databaseUrl.startsWith("file:")) {
-  mkdirSync(dirname(config.databaseUrl.slice(5)) || ".", { recursive: true });
-}
-
-export const db: Client = createClient({ url: config.databaseUrl, authToken: config.databaseToken });
+import { createTables, execute } from "#platform";
+import type { Value } from "./types.ts";
 
 export type Row = Record<string, any>;
 
-export async function all<T = Row>(sql: string, ...args: InValue[]): Promise<T[]> {
-  const r = await db.execute({ sql, args });
-  return r.rows.map((row) => Object.fromEntries(r.columns.map((c, i) => [c, row[i]]))) as T[];
-}
-export async function one<T = Row>(sql: string, ...args: InValue[]): Promise<T | undefined> {
-  return (await all<T>(sql, ...args))[0];
-}
-export async function run(sql: string, ...args: InValue[]) {
-  const r = await db.execute({ sql, args });
-  return { changes: r.rowsAffected, id: Number(r.lastInsertRowid ?? 0) };
+export const all = async <T = Row>(sql: string, ...args: Value[]): Promise<T[]> => (await execute(sql, args)).rows as T[];
+export const one = async <T = Row>(sql: string, ...args: Value[]): Promise<T | undefined> => (await all<T>(sql, ...args))[0];
+export async function run(sql: string, ...args: Value[]) {
+  const { changes, id } = await execute(sql, args);
+  return { changes, id };
 }
 export const now = () => Date.now();
 
@@ -43,6 +30,9 @@ create table if not exists codes (
   attempts integer not null default 0, expires_at integer not null, created_at integer not null
 );
 create index if not exists codes_email on codes(email, purpose);
+create table if not exists limits (
+  key text primary key, n integer not null, until integer not null
+);
 create table if not exists invites (
   token_hash text primary key, email text not null, role text not null, invited_by integer,
   expires_at integer not null, used_at integer, created_at integer not null
@@ -199,9 +189,7 @@ export async function categories(): Promise<Row[]> {
 }
 
 export async function migrate() {
-  if (config.databaseUrl.startsWith("file:")) await db.execute("pragma journal_mode=wal");
-  await db.execute("pragma foreign_keys=on");
-  await db.executeMultiple(SCHEMA);
+  await createTables(SCHEMA);
   if (!(await one("select 1 from categories"))) {
     for (const [i, c] of CATEGORIES.entries()) await run("insert into categories(slug,name,color,blurb,position) values(?,?,?,?,?)", ...c, i);
   }

@@ -1,0 +1,29 @@
+import { env } from "cloudflare:workers";
+import type { DurableStorage } from "cloudflare:workers";
+import type { Value } from "../types.ts";
+
+/* The same functions as src/platform/node.ts, on a Durable Object with its own SQLite database. */
+let storage: DurableStorage;
+export const attach = (s: DurableStorage) => { storage = s; };
+
+const bind = (v: Value) => (typeof v === "boolean" ? Number(v) : v);
+export async function execute(sql: string, args: Value[]) {
+  const rows = storage.sql.exec(sql, ...args.map(bind)).toArray();
+  const { n, id } = /^\s*(insert|update|delete)/i.test(sql) ? storage.sql.exec("select changes() n, last_insert_rowid() id").one() : { n: 0, id: 0 };
+  return { rows, changes: Number(n), id: Number(id) };
+}
+export async function createTables(schema: string) { storage.sql.exec(schema); }
+
+/** Every deploy has its own id, so browsers can keep files forever and still see updates. */
+export const assetVersion = (_path: string) => String(env.VERSION?.id ?? "dev").slice(0, 8);
+
+const jobs: (() => Promise<unknown>)[] = [];
+/** The alarm gives the work its own time limit instead of ending it with the request. */
+export function background(job: () => Promise<unknown>) { jobs.push(job); void storage.setAlarm(Date.now()); }
+export async function runJobs() {
+  for (let job; (job = jobs.shift()); ) await job().catch((e) => console.error("background job", e));
+}
+
+/** Requests from Cloudflare cannot reach a private network, so there is nothing to look up. */
+export const resolveHost = async (_host: string): Promise<string[]> => [];
+export const proxyIp = (header: (name: string) => string | undefined) => header("cf-connecting-ip");

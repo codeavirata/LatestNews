@@ -1,4 +1,4 @@
-import { lookup } from "node:dns/promises";
+import { resolveHost } from "#platform";
 import { isIP } from "node:net";
 import { config } from "../config.ts";
 
@@ -22,7 +22,7 @@ async function assertPublic(u: URL) {
   const host = u.hostname.replace(/^\[|\]$/g, "");
   if (isIP(host)) { if (privateIp(host)) throw new Error("Private address refused"); return; }
   if (process.env.HTTPS_PROXY && process.env.NODE_USE_ENV_PROXY) return; // Names resolve at the proxy.
-  if ((await lookup(host, { all: true })).some((a) => privateIp(a.address))) throw new Error("Private address refused");
+  if ((await resolveHost(host)).some(privateIp)) throw new Error("Private address refused");
 }
 
 async function get(url: URL, accept: string) {

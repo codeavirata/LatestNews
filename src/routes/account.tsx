@@ -64,7 +64,7 @@ const CodeForm = (p: { email: string; next: string; purpose: "login" | "signup";
 account.get("/login", (c) => (c.get("user") ? c.redirect(safeNext(c.req.query("next"))) : page(c, <Login next={safeNext(c.req.query("next"))} />)));
 account.post("/login", async (c) => {
   const f = await form(c), email = f.get("email").toLowerCase(), next = safeNext(f.get("next"));
-  if (limited(`login:${clientIp(c)}`, 20, 15 * 60e3) || limited(`login:${email}`, 8, 15 * 60e3)) return page(c, <Login next={next} email={email} err={SLOW} />, 429);
+  if ((await limited(`login:${clientIp(c)}`, 20, 15 * 60e3)) || (await limited(`login:${email}`, 8, 15 * 60e3))) return page(c, <Login next={next} email={email} err={SLOW} />, 429);
   const u = await one("select * from users where email=? and disabled=0", email);
   if (!(await checkPassword(f.get("password"), u?.password_hash)) || !u) return page(c, <Login next={next} email={email} err={BAD} />, 401);
   if (!u.email_verified) { await mailCode(email, "signup"); return page(c, <CodeForm email={email} next={next} purpose="signup" />); }
@@ -76,13 +76,13 @@ account.post("/login", async (c) => {
 account.post("/login/code", async (c) => {
   const f = await form(c), email = f.get("email").toLowerCase(), next = safeNext(f.get("next"));
   if (!validEmail(email)) return page(c, <Login next={next} err="पहले अपना ईमेल लिखें।" />, 400);
-  if (limited(`code:${clientIp(c)}`, 10, 15 * 60e3) || limited(`code:${email}`, 4, 15 * 60e3)) return page(c, <Login next={next} email={email} err={SLOW} />, 429);
+  if ((await limited(`code:${clientIp(c)}`, 10, 15 * 60e3)) || (await limited(`code:${email}`, 4, 15 * 60e3))) return page(c, <Login next={next} email={email} err={SLOW} />, 429);
   if (await one("select 1 from users where email=? and disabled=0 and email_verified=1", email)) await mailCode(email, "login");
   return page(c, <CodeForm email={email} next={next} purpose="login" />);
 });
 account.post("/login/verify", async (c) => {
   const f = await form(c), email = f.get("email").toLowerCase(), purpose = f.get("purpose") === "signup" ? "signup" : "login", next = safeNext(f.get("next"));
-  if (limited(`verify:${clientIp(c)}`, 20, 15 * 60e3) || !(await useCode(email, purpose, f.get("code")))) return page(c, <CodeForm email={email} next={next} purpose={purpose} err="कोड सही नहीं है या उसका समय निकल गया।" />, 401);
+  if ((await limited(`verify:${clientIp(c)}`, 20, 15 * 60e3)) || !(await useCode(email, purpose, f.get("code")))) return page(c, <CodeForm email={email} next={next} purpose={purpose} err="कोड सही नहीं है या उसका समय निकल गया।" />, 401);
   const u = await one("select * from users where email=? and disabled=0", email);
   if (!u) return c.redirect("/signup", 303);
   await run("update users set email_verified=1 where id=?", u.id);
@@ -127,7 +127,7 @@ account.post("/signup", async (c) => {
   const f = await form(c), email = f.get("email").toLowerCase(), pw = f.get("password", 300), p = await profileOf(f);
   const err = !validEmail(email) ? "ईमेल सही नहीं है।" : passwordProblem(pw) || (!p.name ? "अपना नाम लिखें।" : !p.occupation ? "पेशा चुनें।" : f.get("terms") !== "1" ? "खाता बनाने के लिए शर्तें मानना ज़रूरी है।" : "");
   if (err) return page(c, <Signup err={err} u={{ email, ...p }} />, 400);
-  if (limited(`signup:${clientIp(c)}`, 8, 3600e3)) return page(c, <Signup err={SLOW} u={{ email, ...p }} />, 429);
+  if ((await limited(`signup:${clientIp(c)}`, 8, 3600e3))) return page(c, <Signup err={SLOW} u={{ email, ...p }} />, 429);
   const hash = await hashPassword(pw), old = await one("select id,email_verified from users where email=?", email);
   if (old?.email_verified) {
     // Same screen either way, so the form does not reveal who has an account.
@@ -156,13 +156,13 @@ const Reset = (p: { email: string; err?: string }) => (
 account.get("/forgot", (c) => page(c, <Shell title="पासवर्ड भूल गए" path="/forgot" user={null}><form className="form" method="post" action="/forgot"><Field label="ईमेल" name="email" type="email" required autoComplete="email" /><Submit label="कोड भेजें" /></form></Shell>));
 account.post("/forgot", async (c) => {
   const email = (await form(c)).get("email").toLowerCase();
-  if (!limited(`forgot:${clientIp(c)}`, 8, 15 * 60e3) && !limited(`forgot:${email}`, 3, 15 * 60e3) && (await one("select 1 from users where email=? and disabled=0", email))) await mailCode(email, "reset");
+  if (!(await limited(`forgot:${clientIp(c)}`, 8, 15 * 60e3)) && !(await limited(`forgot:${email}`, 3, 15 * 60e3)) && (await one("select 1 from users where email=? and disabled=0", email))) await mailCode(email, "reset");
   return page(c, <Reset email={email} />);
 });
 account.post("/reset", async (c) => {
   const f = await form(c), email = f.get("email").toLowerCase(), pw = f.get("password", 300), bad = passwordProblem(pw);
   if (bad) return page(c, <Reset email={email} err={bad} />, 400);
-  if (limited(`reset:${clientIp(c)}`, 20, 15 * 60e3) || !(await useCode(email, "reset", f.get("code")))) return page(c, <Reset email={email} err="कोड सही नहीं है या उसका समय निकल गया।" />, 401);
+  if ((await limited(`reset:${clientIp(c)}`, 20, 15 * 60e3)) || !(await useCode(email, "reset", f.get("code")))) return page(c, <Reset email={email} err="कोड सही नहीं है या उसका समय निकल गया।" />, 401);
   const u = await one("select id from users where email=? and disabled=0", email);
   if (!u) return c.redirect("/login", 303);
   await run("update users set password_hash=?,email_verified=1 where id=?", await hashPassword(pw), u.id);
@@ -280,12 +280,12 @@ account.post("/account", async (c) => {
 });
 account.post("/account/newsletter", async (c) => {
   const u = c.get("user")!, r = await run("update subscribers set status='unsubscribed' where email=? and status='active'", u.email);
-  if (!r.changes && !limited(`nl:${u.id}`, 5, 3600e3)) await subscribe(u.email, (await settings()).site_name);
+  if (!r.changes && !(await limited(`nl:${u.id}`, 5, 3600e3))) await subscribe(u.email, (await settings()).site_name);
   return c.redirect("/account?done=newsletter", 303);
 });
 account.post("/account/password", async (c) => {
   const u = c.get("user")!, f = await form(c), pw = f.get("new", 300);
-  if (passwordProblem(pw) || limited(`pw:${u.id}`, 8, 15 * 60e3) || (u.password_hash && !(await checkPassword(f.get("old", 300), u.password_hash)))) return c.redirect("/account?done=badpass", 303);
+  if (passwordProblem(pw) || (await limited(`pw:${u.id}`, 8, 15 * 60e3)) || (u.password_hash && !(await checkPassword(f.get("old", 300), u.password_hash)))) return c.redirect("/account?done=badpass", 303);
   await run("update users set password_hash=? where id=?", await hashPassword(pw), u.id);
   await run("delete from sessions where user_id=?", u.id);
   await startSession(c, u.id);

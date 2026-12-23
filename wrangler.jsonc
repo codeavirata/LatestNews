@@ -1,0 +1,20 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "latestnews",
+  "main": "src/worker.ts",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat"],
+  // Adds only this address. The rest of naivebit.com is left alone.
+  "routes": [{ "pattern": "latestnews.naivebit.com", "custom_domain": true }],
+  "workers_dev": false,
+  "build": { "command": "npm run build" },
+  "assets": { "directory": "public" },
+  "durable_objects": { "bindings": [{ "name": "SITE", "class_name": "Site" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Site"] }],
+  "version_metadata": { "binding": "VERSION" },
+  "triggers": { "crons": ["*/5 * * * *"] },
+  "observability": { "enabled": true },
+  "vars": { "NODE_ENV": "production", "SITE_URL": "https://latestnews.naivebit.com" },
+  // Settings added in the Cloudflare dashboard survive a deploy.
+  "keep_vars": true
+}

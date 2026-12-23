@@ -1,11 +1,9 @@
 import { timingSafeEqual } from "node:crypto";
-import { serveStatic } from "@hono/node-server/serve-static";
 import { Button } from "@astryxdesign/core/Button";
-import { Hono } from "hono";
-import { compress } from "hono/compress";
+import { Hono, type Context } from "hono";
 import { config, isHttps } from "./config.ts";
-import { settings } from "./db.ts";
-import { loadUser, sha } from "./lib/auth.ts";
+import { one, settings } from "./db.ts";
+import { createInvite, loadUser, sha } from "./lib/auth.ts";
 import { account } from "./routes/account.tsx";
 import { admin } from "./routes/admin.tsx";
 import { pub } from "./routes/public.tsx";
@@ -20,7 +18,6 @@ import { page } from "./views/render.ts";
 export const app = new Hono<Env>();
 const LIMIT = 6_000_000;
 
-app.use("*", compress());
 app.use("*", async (c, next) => {
   if (Number(c.req.header("content-length") ?? 0) > LIMIT) return c.text("Too large", 413);
   // Browsers always say where a form came from. Refuse any that came from another site.
@@ -40,17 +37,23 @@ app.use("*", async (c, next) => {
   if ((h.get("content-type") ?? "").startsWith("text/html")) h.set("cache-control", "private, no-cache");
 });
 
-app.use("/css/*", serveStatic({ root: "./public", onFound: (_p, c) => c.header("cache-control", "public, max-age=31536000, immutable") }));
-app.use("/js/*", serveStatic({ root: "./public", onFound: (_p, c) => c.header("cache-control", "public, max-age=31536000, immutable") }));
-app.use("/fonts/*", serveStatic({ root: "./public", onFound: (_p, c) => c.header("cache-control", "public, max-age=31536000, immutable") }));
-for (const f of ["/favicon.svg", "/og.png", "/logo.png"]) app.get(f, serveStatic({ root: "./public", onFound: (_p, c) => c.header("cache-control", "public, max-age=86400") }));
 app.get("/healthz", (c) => c.text("ok"));
 
-app.post("/cron/tick", async (c) => {
+const holdsSecret = (c: Context) => {
   const got = Buffer.from(sha((c.req.header("authorization") ?? "").replace(/^Bearer /, ""))), want = Buffer.from(sha(config.cronSecret));
-  if (!config.cronSecret || !timingSafeEqual(got, want)) return c.text("Not allowed", 403);
+  return !!config.cronSecret && timingSafeEqual(got, want);
+};
+app.post("/cron/tick", async (c) => {
+  if (!holdsSecret(c)) return c.text("Not allowed", 403);
   await tick();
   return c.text("done");
+});
+/** Gives the first admin's invite link to whoever holds the server's secret. Closed once there is an admin. */
+app.post("/setup/admin", async (c) => {
+  if (!holdsSecret(c)) return c.text("Not allowed", 403);
+  if (!config.adminEmail) return c.text("Set ADMIN_EMAIL first.", 400);
+  if (await one("select 1 from users where role='admin'")) return c.text("There is an admin already.", 409);
+  return c.text(await createInvite(config.adminEmail, "admin", null));
 });
 
 app.route("/", seo);

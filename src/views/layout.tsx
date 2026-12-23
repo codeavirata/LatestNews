@@ -1,5 +1,4 @@
-import { createHash } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { assetVersion } from "#platform";
 import type { ReactNode } from "react";
 import { Button } from "@astryxdesign/core/Button";
 import { Heading as H } from "@astryxdesign/core/Heading";
@@ -13,12 +12,7 @@ import { Art } from "./art.tsx";
 import { Trap } from "./form.tsx";
 import { Icon, type IconName } from "./icons.tsx";
 
-const versions = new Map<string, string>();
-/** Adds a content hash, so browsers can keep files forever and still see updates. */
-export function asset(path: string): string {
-  if (!versions.has(path)) versions.set(path, existsSync(`public${path}`) ? createHash("sha1").update(readFileSync(`public${path}`)).digest("hex").slice(0, 8) : "0");
-  return `${path}?v=${versions.get(path)}`;
-}
+export const asset = (path: string) => `${path}?v=${assetVersion(path)}`;
 export const Raw = ({ html, className }: { html: string; className?: string }) => <div className={className} dangerouslySetInnerHTML={{ __html: html }} />;
 const Json = ({ data }: { data: object }) => <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(data).replace(/</g, "\\u003c") }} />;
 

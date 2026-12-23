@@ -6,6 +6,7 @@ import { runAgent } from "./agent/run.ts";
 export async function tick() {
   await publishDue();
   await run("delete from outbox where created_at<?", now() - 90 * 864e5);
+  await run("delete from limits where until<?", now());
   const s = await settings();
   if (s.agent_enabled !== "1") return;
   const last = await one("select started_at from agent_runs order by id desc limit 1");

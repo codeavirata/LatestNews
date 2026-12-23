@@ -1,5 +1,6 @@
 import { createHash, randomBytes, randomInt, scrypt, timingSafeEqual } from "node:crypto";
 import { promisify } from "node:util";
+import { proxyIp } from "#platform";
 import type { Context, MiddlewareHandler } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { config, isHttps } from "../config.ts";
@@ -68,19 +69,14 @@ export async function useCode(email: string, purpose: string, code: string): Pro
   return (await run("delete from codes where id=?", r.id)).changes === 1;
 }
 
-/* ---------- rate limits (per process) ---------- */
-const hits = new Map<string, { n: number; until: number }>();
-export function limited(key: string, max: number, windowMs: number): boolean {
+/* ---------- rate limits ---------- */
+/** Counts one more try and says whether that is too many. Kept in the database, so a restart does not reset it. The key is hashed: it can hold an address. */
+export async function limited(key: string, max: number, windowMs: number): Promise<boolean> {
   const t = now();
-  if (hits.size > 5000) for (const [k, v] of hits) if (v.until < t) hits.delete(k);
-  const h = hits.get(key);
-  if (!h || h.until < t) { hits.set(key, { n: 1, until: t + windowMs }); return false; }
-  return ++h.n > max;
+  const r = await one("insert into limits(key,n,until) values(?,1,?) on conflict(key) do update set n=case when until<? then 1 else n+1 end, until=case when until<? then excluded.until else until end returning n", sha(key), t + windowMs, t, t);
+  return r!.n > max;
 }
-export function clientIp(c: Context): string {
-  if (config.trustProxy) { const x = c.req.header("x-forwarded-for"); if (x) return x.split(",").at(-1)!.trim(); }
-  return (c.env as any)?.incoming?.socket?.remoteAddress ?? "local";
-}
+export const clientIp = (c: Context): string => proxyIp((n) => c.req.header(n)) ?? (c.env as any)?.incoming?.socket?.remoteAddress ?? "local";
 
 /* ---------- users ---------- */
 export async function uniqueUserSlug(name: string): Promise<string> {

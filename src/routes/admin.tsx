@@ -1,3 +1,4 @@
+import { background } from "#platform";
 import { Hono, type Context } from "hono";
 import { config } from "../config.ts";
 import { all, audit, categories, DEFAULTS, now, one, run, setSetting, settings, type Row } from "../db.ts";
@@ -7,6 +8,7 @@ import { emailReady, mailLayout, sendMail } from "../lib/email.ts";
 import { articleUrl, listPublished } from "../lib/content.ts";
 import { dayKey, escapeHtml, parseList } from "../lib/text.ts";
 import { listModels, usedToday } from "../agent/gemini.ts";
+import { addSamples } from "../lib/samples.ts";
 import { fetchFeed } from "../agent/feeds.ts";
 import { agentRunning, draftCluster, runAgent } from "../agent/run.ts";
 import { Desk, Field, Toggle, when } from "../views/admin-layout.tsx";
@@ -98,7 +100,7 @@ admin.get("/admin/agent", async (c) => {
     </Desk>,
   );
 });
-admin.post("/admin/agent/run", async (c) => { if (agentRunning()) return go(c, "/admin/agent", "", "The agent is already running."); void runAgent("manual"); await audit(me(c).id, "agent.run"); return go(c, "/admin/agent", "The agent has started. Reload in a minute to see the result."); });
+admin.post("/admin/agent/run", async (c) => { if (agentRunning()) return go(c, "/admin/agent", "", "The agent is already running."); background(() => runAgent("manual")); await audit(me(c).id, "agent.run"); return go(c, "/admin/agent", "The agent has started. Reload in a minute to see the result."); });
 admin.post("/admin/agent/models", async (c) => {
   try {
     const s = await settings(), list = await listModels(), missing = [s.agent_model_facts, s.agent_model_write].filter((m) => !list.includes(m));
@@ -212,12 +214,12 @@ admin.post("/admin/newsletter", async (c) => {
   sending = true;
   const { id } = await run("insert into newsletters(subject,html,user_id,created_at) values(?,?,?,?)", subject, (await digest(subject, intro, "")).html, u.id, now());
   await audit(u.id, "newsletter.send", `newsletter:${id}`, subject);
-  void (async () => {
+  background(async () => {
     try { for (const r of await all("select email,token from subscribers where status='active'")) {
       const d = await digest(subject, intro, r.token), ok = await sendMail(r.email, subject, d.html, { headers: { "List-Unsubscribe": `<${d.stop}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" } });
       await run(`update newsletters set ${ok ? "sent_count=sent_count+1" : "failed_count=failed_count+1"} where id=?`, id);
     } } catch (e) { console.error("newsletter", e); } finally { sending = false; }
-  })();
+  });
   return go(c, "/admin/newsletter", "Sending has started. The count below grows as letters go out.");
 });
 const csv = (rows: Row[]) => { if (!rows.length) return ""; const k = Object.keys(rows[0]), cell = (v: any) => { let s = String(v ?? ""); if (/^[=+\-@\t\r]/.test(s)) s = "'" + s; return `"${s.replace(/"/g, '""')}"`; }; return "\ufeff" + [k.join(","), ...rows.map((r) => k.map((x) => cell(r[x])).join(","))].join("\r\n"); };
@@ -257,7 +259,7 @@ admin.post("/admin/ads", async (c) => {
 });
 const SITE: [string, string, string?][] = [["site_name", "Site name"], ["site_name_hi", "Name in Hindi"], ["tagline", "Tagline"], ["site_description", "Description for search engines"], ["desk_name", "Byline for desk articles"], ["contact_email", "Public contact email"], ["publisher_name", "Publisher's legal name", "Google News expects readers to be able to see who runs the site."], ["publisher_address", "Publisher's address"], ["grievance_name", "Grievance officer's name", "India's IT Rules ask digital news publishers to name one."], ["grievance_email", "Grievance officer's email"]];
 admin.get("/admin/settings", async (c) => {
-  const s = await settings(), samples = Number((await one("select count(*) n from articles where is_sample=1"))!.n);
+  const s = await settings(), samples = Number((await one("select count(*) n from articles where is_sample=1"))!.n), total = Number((await one("select count(*) n from articles"))!.n);
   return page(c, <Desk title="Settings" path="/admin/settings" user={me(c)} {...notes(c)}>
       <form className="card" method="post" action="/admin/settings"><div className="cols">{SITE.map(([k, l, h]) => <Field label={l} name={k} value={s[k]} hint={h} lang="hi" />)}</div>
         <Toggle label="Keep the site out of search engines" name="noindex" on={s.noindex === "1"} hint="On until launch. Turn it off once the sample articles are gone and real ones are up." />
@@ -265,6 +267,7 @@ admin.get("/admin/settings", async (c) => {
         <Toggle label="Label AI-assisted articles" name="show_ai_label" on={s.show_ai_label === "1"} hint="When off, readers can still find out from the Editorial policy page, linked under every article." />
         <button>Save settings</button></form>
       {samples > 0 && <form className="card" method="post" action="/admin/samples"><h2>Sample articles</h2><p>{samples} sample articles are on the site. They stay out of the sitemap, RSS and newsletter.</p><button className="quiet danger">Delete all sample articles</button></form>}
+      {total === 0 && <form className="card" method="post" action="/admin/samples/add"><h2>Sample articles</h2><p>There are no articles yet. Ten marked samples show how the site looks. You can delete them here later.</p><button className="quiet">Add sample articles</button></form>}
     </Desk>,
   );
 });
@@ -275,6 +278,7 @@ admin.post("/admin/settings", async (c) => {
   for (const k of [...SITE.map((x) => x[0]), "noindex", "show_sources", "show_ai_label"]) { const v = k in DEFAULTS && ["noindex", "show_sources", "show_ai_label"].includes(k) ? (b.has(k) ? "1" : "0") : b.get(k, 400); if (old[k] !== v) { await setSetting(k, v); ch.push(k); } }
   if (ch.length) await audit(me(c).id, "settings.site", "", ch.join(", ")); return go(c, "/admin/settings", "Settings saved.");
 });
+admin.post("/admin/samples/add", async (c) => { const n = await addSamples(); await audit(me(c).id, "article.add_samples", "", String(n)); return go(c, "/admin/settings", `${n} sample articles added.`); });
 admin.post("/admin/samples", async (c) => {
   for (const t of ["versions", "corrections", "bookmarks", "views"]) await run(`delete from ${t} where article_id in (select id from articles where is_sample=1)`);
   await run("delete from article_fts where rowid in (select id from articles where is_sample=1)");
@@ -297,25 +301,29 @@ admin.get("/admin/backup", async (c) => page(c, <Desk title="Backup" path="/admi
     <div className="card"><h2>Restore</h2><p>On a server with an empty database, run <code>npm run restore -- backup.json</code>.</p></div>
   </Desk>,
 ));
+/** A few rows at a time and only as fast as the download goes, because images can make this large. */
+async function* backupParts(): AsyncGenerator<string> {
+  yield `{"format":1,"created_at":${now()},"tables":{`;
+  for (const [i, t] of BACKUP_TABLES.entries()) {
+    yield `${i ? "," : ""}"${t}":[`;
+    const step = t === "media" ? 2 : 50;
+    for (let off = 0; ; off += step) {
+      const rows = await all(`select * from ${t} limit ${step} offset ${off}`);
+      for (const [k, r] of rows.entries()) {
+        if (t === "users") delete r.password_hash;
+        if (r.bytes) r.bytes = { base64: Buffer.from(r.bytes).toString("base64") };
+        yield (off + k ? "," : "") + JSON.stringify(r);
+      }
+      if (rows.length < step) break;
+    }
+    yield "]";
+  }
+  yield "}}";
+}
 admin.get("/admin/backup/full.json", async (c) => {
   await audit(me(c).id, "export.backup");
-  const enc = new TextEncoder(), name = `backup-${dayKey()}.json`;
-  // Streamed row by row, because images can make this large.
-  const stream = new ReadableStream({ async start(ctl) {
-    try {
-      ctl.enqueue(enc.encode(`{"format":1,"created_at":${now()},"tables":{`));
-      for (const [i, t] of BACKUP_TABLES.entries()) {
-        ctl.enqueue(enc.encode(`${i ? "," : ""}"${t}":[`));
-        for (let off = 0, first = true; ; off += 50) {
-          const rows = await all(`select * from ${t} limit 50 offset ${off}`);
-          for (const r of rows) { if (t === "users") { delete r.password_hash; } if (r.bytes) r.bytes = { base64: Buffer.from(r.bytes).toString("base64") }; ctl.enqueue(enc.encode((first ? "" : ",") + JSON.stringify(r))); first = false; }
-          if (rows.length < 50) break;
-        }
-        ctl.enqueue(enc.encode("]"));
-      }
-      ctl.enqueue(enc.encode("}}")); ctl.close();
-    } catch (e) { ctl.error(e); }
-  } });
+  const enc = new TextEncoder(), name = `backup-${dayKey()}.json`, parts = backupParts();
+  const stream = new ReadableStream({ async pull(ctl) { const { value, done } = await parts.next(); if (done) ctl.close(); else ctl.enqueue(enc.encode(value)); } });
   return c.body(stream, 200, { "content-type": "application/json", "content-disposition": `attachment; filename="${name}"`, "cache-control": "no-store" });
 });
 admin.get("/admin/backup/articles.csv", async (c) => { await audit(me(c).id, "export.articles"); return file(c, "articles.csv", "text/csv", csv(await all("select id,status,origin,category,title,dek,slug,body,tags,datetime(published_at/1000,'unixepoch') published from articles order by id"))); });
