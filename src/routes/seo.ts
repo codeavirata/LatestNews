@@ -69,7 +69,7 @@ seo.get("/rss/:cat{[a-z]+\\.xml}", async (c) => {
 seo.get("/llms.txt", async (c) => {
   const s = await settings();
   const rows = await all(`select a.slug,a.title,a.dek ${LIVE} order by a.published_at desc limit 30`);
-  return c.text(`# ${s.site_name} (${s.site_name_en})
+  return c.text(`# ${s.site_name} (${s.site_name_hi})
 
 > ${s.site_description}
 

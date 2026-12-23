@@ -1,9 +1,8 @@
-import type { CSSProperties, ReactNode } from "react";
+import type { ReactNode } from "react";
 
 /**
- * Cover art for stories without a photo. Each section has its own drawing, and the
- * article's number picks the crop, tilt and colouring, so neighbours look different.
- * --bg, --ink and --pop come from the section's tint class in site.css.
+ * Stands in for a photo: the section's symbol, tone on tone, so it reads as a panel and never competes with the headline.
+ * --bg, --ink and --pop are set once in site.css. The article's number shifts the crop.
  */
 const spin = (n: number, f: (a: number, i: number) => ReactNode) => Array.from({ length: n }, (_, i) => f((360 / n) * i, i));
 
@@ -28,15 +27,7 @@ const DRAW: Record<string, () => ReactNode> = {
   sehat: () => <><path d="M160 178C96 138 72 108 72 76c0-46 60-64 88-20 28-44 88-26 88 20 0 32-24 62-88 102z" fill="var(--pop)" /><path d="M20 104h84l16-32 26 62 20-44 10 14h124" fill="none" stroke="var(--ink)" strokeWidth="10" strokeLinecap="round" strokeLinejoin="round" /></>,
 };
 
-const POSE = [
-  { t: "translate(0 0)", v: "a" }, { t: "translate(-54 -34) scale(1.36)", v: "b" }, { t: "translate(10 -2) rotate(-6 160 90)", v: "c" },
-  { t: "translate(-20 -4) scale(1.16)", v: "b" }, { t: "translate(-44 14) rotate(7 160 90) scale(1.08)", v: "a" },
-];
-export const Art = ({ category, seed }: { category: string; seed: number }) => {
-  const pose = POSE[seed % POSE.length];
-  return (
-    <svg className={`art art-${pose.v}`} viewBox="0 0 320 180" preserveAspectRatio="xMidYMid slice" aria-hidden="true" style={{ background: "var(--bg)" } as CSSProperties}>
-      <g transform={pose.t}>{(DRAW[category] ?? DRAW.desh)()}</g>
-    </svg>
-  );
-};
+const POSE = ["translate(98 38) scale(.8)", "translate(-24 -34) scale(1.36)", "translate(76 38) scale(.8)", "translate(28 -4) scale(1.06)"];
+export const Art = ({ category, seed }: { category: string; seed: number }) => (
+  <svg className="art" viewBox="0 0 320 180" preserveAspectRatio="xMidYMid slice" aria-hidden="true"><g transform={POSE[seed % POSE.length]}>{(DRAW[category] ?? DRAW.desh)()}</g></svg>
+);

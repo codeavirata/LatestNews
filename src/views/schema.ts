@@ -6,7 +6,7 @@ const U = config.siteUrl;
 export async function organization() {
   const s = await settings();
   return {
-    "@context": "https://schema.org", "@type": "NewsMediaOrganization", "@id": `${U}/#org`, name: s.site_name, alternateName: s.site_name_en, url: U,
+    "@context": "https://schema.org", "@type": "NewsMediaOrganization", "@id": `${U}/#org`, name: s.site_name, alternateName: s.site_name_hi, url: U,
     logo: { "@type": "ImageObject", url: `${U}/logo.png`, width: 512, height: 512 },
     ...(s.publisher_name ? { legalName: s.publisher_name } : {}), ...(s.contact_email ? { email: s.contact_email } : {}),
     publishingPrinciples: `${U}/editorial-policy`, correctionsPolicy: `${U}/corrections`,
@@ -15,7 +15,7 @@ export async function organization() {
 export async function website() {
   const s = await settings();
   return {
-    "@context": "https://schema.org", "@type": "WebSite", "@id": `${U}/#site`, url: U, name: s.site_name, alternateName: s.site_name_en, inLanguage: "hi-IN", publisher: { "@id": `${U}/#org` },
+    "@context": "https://schema.org", "@type": "WebSite", "@id": `${U}/#site`, url: U, name: s.site_name, alternateName: s.site_name_hi, inLanguage: "hi-IN", publisher: { "@id": `${U}/#org` },
     potentialAction: { "@type": "SearchAction", target: { "@type": "EntryPoint", urlTemplate: `${U}/search?q={search_term_string}` }, "query-input": "required name=search_term_string" },
   };
 }

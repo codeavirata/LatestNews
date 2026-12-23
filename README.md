@@ -60,8 +60,8 @@ On Gemini's free tier, Google may use what is sent to it to improve its products
 
 ## Where things are
 
-`src/agent` feeds, grouping, Gemini. `src/routes` pages. `src/views` layout and schema markup. `src/client/editor.ts` the composer. `src/db.ts` tables and default settings. Fonts are Poppins and Mukta, under the licences in `public/fonts`.
+`src/agent` feeds, grouping, Gemini. `src/routes` pages. `src/views` layout and schema markup. `src/client/editor.ts` the composer. `src/db.ts` tables and default settings. Fonts are Mukta for all text and Poppins for the Latest News wordmark, under the licences in `public/fonts`.
 
 ## Design
 
-Pages are React components rendered on the server with the [Astryx](https://www.npmjs.com/package/@astryxdesign/core) component library. Readers download no React. Colours, type and corner sizes live in `src/theme/khabarTheme.ts`: change them there, then run `npm run build:theme` and `npm run build`. Page styles are in `src/styles`, and `npm run build` writes them to `public/css`. Stories without a photo get a drawing for their section from `src/views/art.tsx`.
+Pages are React components rendered on the server with the [Astryx](https://www.npmjs.com/package/@astryxdesign/core) component library. Readers download no React. Colours, type and corner sizes live in `src/theme/khabarTheme.ts`: change them there, then run `npm run build:theme` and `npm run build`. Page styles are in `src/styles`, and `npm run build` writes them to `public/css`. Stories without a photo get a quiet panel with their section's symbol from `src/views/art.tsx`.

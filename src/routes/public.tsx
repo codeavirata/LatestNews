@@ -30,30 +30,31 @@ pub.get("/", async (c) => {
   const user = c.get("user");
   const cats = await categories();
   const pinned = await listPublished("a.featured=1", [], 1);
-  const recent = await listPublished("1=1", [], 12);
+  const recent = await listPublished("1=1", [], 13);
   const lead = pinned[0] ?? recent[0];
-  const rail = recent.filter((a) => a.id !== lead?.id).slice(0, 6);
-  const used = new Set([lead?.id, ...rail.slice(0, 3).map((a) => a.id)]);
-  const hot = await trending(8);
+  const rest = recent.filter((a) => a.id !== lead?.id), second = rest.slice(0, 2), rail = rest.slice(2, 11);
+  const used = new Set([lead, ...second].map((a) => a?.id));
+  const hot = (await trending(7)).filter((a) => a.id !== lead?.id).slice(0, 6);
   const blocks: { cat: Row; items: Row[] }[] = [];
   for (const cat of cats) {
-    const items = (await listPublished("a.category=?", [cat.slug], 7)).filter((a) => !used.has(a.id)).slice(0, 5);
+    const items = (await listPublished("a.category=?", [cat.slug], 8)).filter((a) => !used.has(a.id)).slice(0, 5);
     if (items.length) blocks.push({ cat, items });
   }
   const big = blocks.filter((b) => b.items.length >= 3), small = blocks.filter((b) => b.items.length < 3);
   const name = (await settings()).site_name;
   return page(c, <Page title={name} path="/" user={user} ads={!!lead} jsonLd={[await website(), await organization(), itemList(recent)]}>
       <h1 className="hide">{name}</h1>
+      {recent.some((a) => a.is_sample) && <p className="sample">साइट अभी तैयार हो रही है। यहां नमूना लेख दिख रहे हैं।</p>}
       {lead ? (
-        <div className={rail.length ? "hero" : undefined}>
-          <Card a={lead} size="lead" level={2} />
-          {rail.length > 0 && <section className="now"><Heading href="/latest" more="सब देखें">अभी</Heading><ol>{rail.map((a) => <li key={a.id}><Card a={a} size="text" /></li>)}</ol></section>}
+        <div className="hero">
+          <div><Card a={lead} size="lead" level={2} />{second.length > 0 && <div className="pair">{second.map((a) => <Card key={a.id} a={a} />)}</div>}</div>
+          {rail.length > 0 && <section className="rail"><Heading href="/latest">ताज़ा ख़बरें</Heading>{rail.map((a) => <Card key={a.id} a={a} size="text" />)}</section>}
         </div>
       ) : <EmptyState headingLevel={2} title="पहली ख़बर जल्द यहां दिखेगी" description="तब तक न्यूज़लेटर से जुड़ें। छपते ही आपको पता चल जाएगा।" />}
-      {hot.length > 2 && <section className="hot"><Heading href="/trending">सबसे ज़्यादा पढ़ी जा रही</Heading><ol>{hot.map((a) => <li key={a.id}><Card a={a} /></li>)}</ol></section>}
       <Ad slot="home" user={user} />
-      {big.map(({ cat, items }, i) => (
-        <section key={cat.slug} className={`block t-${cat.color}${i % 2 ? " flip" : ""}`}>
+      {hot.length > 2 && <section className="hot"><Heading href="/trending">सबसे ज़्यादा पढ़ी गईं</Heading><ol>{hot.map((a) => <li key={a.id}><Card a={a} size="text" /></li>)}</ol></section>}
+      {big.map(({ cat, items }) => (
+        <section key={cat.slug}>
           <Heading href={`/${cat.slug}`}>{cat.name}</Heading>
           <div className="block-in"><Card a={items[0]} cat={false} /><div className="block-list">{items.slice(1).map((a) => <Card key={a.id} a={a} size="row" cat={false} />)}</div></div>
         </section>
@@ -147,6 +148,8 @@ export async function articlePage(c: Context<Env>, a: Row, preview = false) {
   const inSeries = a.series_id ? await listPublished("a.series_id=? and a.id<>?", [a.series_id, a.id], 4) : [];
   const related = await listPublished("a.id<>? and (a.category=? or exists(select 1 from json_each(a.tags) x join json_each(?) y on x.value=y.value))", [a.id, a.category, a.tags], 3);
   if (related.length < 3) for (const r of await listPublished("a.id<>?", [a.id], 6)) if (related.length < 3 && !related.some((x) => x.id === r.id)) related.push(r);
+  const shown = [a.id, ...related.map((x) => x.id)];
+  const latest = await listPublished(`a.id not in (${shown.map(() => "?").join(",")})`, shown, 6);
   const outlets = s.show_sources === "1" && a.cluster_id ? await all("select outlet, min(url) url from items where cluster_id=? group by outlet", a.cluster_id) : [];
   const url = `${config.siteUrl}/news/${a.slug}`;
   const updated = a.updated_at - a.published_at > 5 * 60e3;
@@ -156,10 +159,10 @@ export async function articlePage(c: Context<Env>, a: Row, preview = false) {
   const ads = !a.no_ads && !preview;
   return page(c, <Page title={a.title} description={a.seo_description || a.dek || clip(plain(a.body), 155)} path={`/news/${a.slug}`} user={user} type="article" article={a} section={a.category} ads={ads} noindex={preview}
       image={a.cover_id ? `/media/${a.cover_id}` : undefined} jsonLd={[await newsArticle(a), breadcrumbs([[a.cat_name, `/${a.category}`], [a.title, `/news/${a.slug}`]])]}>
-      <article className={`story t-${a.cat_color}`}>
+      <div className="with-side"><article className="story">
         <header>
           <a className="cat" href={`/${a.category}`}>{a.cat_name}</a>
-          <H level={1} type="display-2" textWrap="balance">{a.title}</H>
+          <H level={1} type="display-2" textWrap="pretty">{a.title}</H>
           {a.dek && <p className="dek">{a.dek}</p>}
           <div className="byline">
             <a href={`/author/${a.author_slug ?? "desk"}`} rel="author">{a.author_name ?? s.desk_name}</a>
@@ -168,7 +171,7 @@ export async function articlePage(c: Context<Env>, a: Row, preview = false) {
             <span>{readMinutes(a.body)} मिनट में पढ़ें</span>
           </div>
         </header>
-        <figure><Cover a={a} eager />{a.cover_id && (a.cover_credit || a.cover_alt) ? <figcaption>{a.cover_alt}{a.cover_credit && ` (${a.cover_credit})`}</figcaption> : null}</figure>
+        {a.cover_id ? <figure><Cover a={a} eager />{(a.cover_credit || a.cover_alt) && <figcaption>{a.cover_alt}{a.cover_credit && ` (${a.cover_credit})`}</figcaption>}</figure> : null}
         <div className="read">
           {a.is_sample ? <Banner status="info" title="यह साइट दिखाने के लिए रखा गया नमूना लेख है।" /> : null}
           {s.show_ai_label === "1" && a.origin === "ai" && <Banner status="info" title="यह ख़बर AI की मदद से तैयार की गई है।" description={<a href="/editorial-policy">हम AI का इस्तेमाल कैसे करते हैं</a>} />}
@@ -189,6 +192,8 @@ export async function articlePage(c: Context<Env>, a: Row, preview = false) {
           {inSeries.length > 0 && <section className="in-series"><H level={2}><a href={`/series/${a.series_slug}`}>सीरीज़: {a.series_title}</a></H>{inSeries.map((x) => <Card key={x.id} a={x} size="text" />)}</section>}
         </div>
       </article>
+      {latest.length > 0 && <aside className="rail"><Heading href="/latest">ताज़ा ख़बरें</Heading>{latest.map((x) => <Card key={x.id} a={x} size="text" />)}</aside>}
+      </div>
       {ads && <Ad slot="end" user={user} />}
       {related.length > 0 && <section><Heading>यह भी पढ़ें</Heading><div className="grid">{related.map((x) => <Card key={x.id} a={x} />)}</div></section>}
     </Page>,

@@ -1,16 +1,13 @@
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import type { ReactNode } from "react";
-import { Badge } from "@astryxdesign/core/Badge";
 import { Button } from "@astryxdesign/core/Button";
-import { Card as Surface } from "@astryxdesign/core/Card";
 import { Heading as H } from "@astryxdesign/core/Heading";
-import { Text } from "@astryxdesign/core/Text";
 import { Theme } from "@astryxdesign/core/theme";
 import { config } from "../config.ts";
 import { categories, settings, type Row } from "../db.ts";
 import { atLeast } from "../lib/auth.ts";
-import { agoHi } from "../lib/text.ts";
+import { agoHi, todayHi } from "../lib/text.ts";
 import { khabarTheme } from "../theme/khabar.js";
 import { Art } from "./art.tsx";
 import { Trap } from "./form.tsx";
@@ -31,7 +28,7 @@ export interface PageProps {
 }
 const adsReady = (s: Record<string, string>) => s.ads_enabled === "1" && /^ca-pub-\d{16}$/.test(s.ads_publisher);
 
-const Logo = ({ name }: { name: string }) => <a className="logo" href="/"><img src="/favicon.svg" alt="" width="36" height="36" /><span>{name}</span></a>;
+const Logo = ({ name }: { name: string }) => <a className="logo" href="/">{name}</a>;
 
 export const Page = async (p: PageProps) => {
   const s = await settings();
@@ -65,10 +62,10 @@ export const Page = async (p: PageProps) => {
         <meta name="twitter:card" content="summary_large_image" />
         {p.article && <meta property="article:published_time" content={new Date(p.article.published_at).toISOString()} />}
         {p.article && <meta property="article:modified_time" content={new Date(p.article.updated_at).toISOString()} />}
-        <meta name="theme-color" content="#c8105a" />
+        <meta name="theme-color" content="#12182a" />
         <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
         <link rel="alternate" type="application/rss+xml" title={s.site_name} href="/rss.xml" />
-        <link rel="preload" href="/fonts/poppins-devanagari-600-normal.woff2" as="font" type="font/woff2" crossOrigin="" />
+        <link rel="preload" href="/fonts/mukta-devanagari-700-normal.woff2" as="font" type="font/woff2" crossOrigin="" />
         <link rel="preload" href="/fonts/mukta-devanagari-400-normal.woff2" as="font" type="font/woff2" crossOrigin="" />
         <link rel="stylesheet" href={asset("/css/site.css")} />
         <script src={asset("/js/theme.js")}></script>
@@ -83,7 +80,8 @@ export const Page = async (p: PageProps) => {
           <header className="top">
             <div className="wrap bar">
               <Logo name={s.site_name} />
-              <form className="find" action="/search" role="search"><Icon name="search" /><input type="search" name="q" aria-label="ख़बर खोजें" placeholder="ख़बर, जगह या नाम खोजें" /></form>
+              <p className="today">{todayHi()}</p>
+              <form className="find" action="/search" role="search"><Icon name="search" /><input type="search" name="q" aria-label="ख़बर खोजें" placeholder="ख़बर खोजें" /></form>
               <div className="bar-end">
                 <a className="round only-small" href="/search" aria-label="खोजें"><Icon name="search" /></a>
                 <button type="button" className="round" id="theme" aria-label="हल्का या गहरा रंग चुनें"><Icon name="contrast" /></button>
@@ -92,26 +90,22 @@ export const Page = async (p: PageProps) => {
                 <span className="only-wide"><Button label={p.user ? "मेरा खाता" : "लॉग इन"} href={p.user ? "/account" : "/login"} variant={p.user ? "secondary" : "primary"} /></span>
               </div>
             </div>
-            <nav className="wrap chips" aria-label="विषय">
-              <a href="/latest" aria-current={here("/latest")}>ताज़ा</a>
-              <a href="/trending" aria-current={here("/trending")}>ट्रेंडिंग</a>
-              {cats.map((c) => <a key={c.slug} href={`/${c.slug}`} className={`t-${c.color}`} aria-current={p.section === c.slug ? "page" : undefined}>{c.name}</a>)}
+            <nav className="sections" aria-label="विषय">
+              <div className="wrap chips">
+                <a href="/" aria-current={here("/")}>होम</a>
+                <a href="/latest" aria-current={here("/latest")}>ताज़ा</a>
+                {cats.map((c) => <a key={c.slug} href={`/${c.slug}`} aria-current={p.section === c.slug ? "page" : undefined}>{c.name}</a>)}
+                <a href="/trending" aria-current={here("/trending")}>ट्रेंडिंग</a>
+              </div>
             </nav>
           </header>
           <main id="main" className="wrap">{p.children}</main>
           <footer className="foot">
-            <div className="wrap">
-              <div className="join">
-                <div><H level={2}>दिन की शुरुआत साफ़ ख़बरों से</H><Text as="p" color="inherit">सुबह की बड़ी ख़बरें एक ईमेल में।</Text></div>
-                <NewsletterForm />
-              </div>
-              <div className="foot-row">
-                <Logo name={s.site_name} />
-                <nav aria-label="साइट की जानकारी">
-                  <a href="/about">हमारे बारे में</a><a href="/contact">संपर्क</a><a href="/editorial-policy">संपादकीय नीति</a>
-                  <a href="/corrections">भूल सुधार</a><a href="/privacy">निजता नीति</a><a href="/terms">शर्तें</a><a href="/series">सीरीज़</a><a href="/rss.xml">RSS</a>
-                </nav>
-              </div>
+            <div className="wrap foot-in">
+              <div><Logo name={s.site_name} /><p>{s.site_description}</p></div>
+              <nav aria-label="विषय"><h2>विषय</h2><div className="two">{cats.map((c) => <a key={c.slug} href={`/${c.slug}`}>{c.name}</a>)}<a href="/series">सीरीज़</a></div></nav>
+              <nav aria-label="साइट की जानकारी"><h2>जानकारी</h2><div className="two"><a href="/about">हमारे बारे में</a><a href="/contact">संपर्क</a><a href="/editorial-policy">संपादकीय नीति</a><a href="/corrections">भूल सुधार</a><a href="/privacy">निजता नीति</a><a href="/terms">शर्तें</a><a href="/rss.xml">RSS</a></div></nav>
+              <div><h2>न्यूज़लेटर</h2><p>सुबह की बड़ी ख़बरें एक ईमेल में।</p><NewsletterForm /></div>
             </div>
           </footer>
           <nav className="tabbar" aria-label="मुख्य मेन्यू">{tabs.map(([href, label, icon]) => <a key={href} href={href} aria-current={here(href)}><Icon name={icon} /><span>{label}</span></a>)}</nav>
@@ -129,9 +123,9 @@ export const NewsletterForm = () => (
   </form>
 );
 
-/** A photo when there is one, otherwise the section's drawing. */
+/** A photo when there is one, otherwise a quiet panel with the section's symbol. */
 export const Cover = ({ a, eager }: { a: Row; eager?: boolean }) => (
-  <div className={`cover t-${a.cat_color}`}>
+  <div className="cover">
     {a.cover_id
       ? <img src={`/media/${a.cover_id}`} alt={a.cover_alt} width={a.cover_w} height={a.cover_h} loading={eager ? "eager" : "lazy"} fetchPriority={eager ? "high" : undefined} />
       : <Art category={a.category} seed={a.id} />}
@@ -140,19 +134,16 @@ export const Cover = ({ a, eager }: { a: Row; eager?: boolean }) => (
 export const Time = ({ t }: { t: number }) => <time dateTime={new Date(t).toISOString()}>{agoHi(t)}</time>;
 
 const Meta = ({ a, cat = true }: { a: Row; cat?: boolean }) => (
-  <div className="meta">{cat && <a className={`cat t-${a.cat_color}`} href={`/${a.category}`}>{a.cat_name}</a>}<Time t={a.published_at} />{a.is_sample ? <Badge label="नमूना" /> : null}</div>
+  <div className="meta">{cat && <a className="cat" href={`/${a.category}`}>{a.cat_name}</a>}<Time t={a.published_at} /></div>
 );
 type CardProps = { a: Row; size?: "lead" | "std" | "text" | "row"; level?: 2 | 3; cat?: boolean };
 export const Card = ({ a, size = "std", level = 3, cat = true }: CardProps) => {
-  const title = <H level={level} textWrap={size === "text" ? "pretty" : "balance"}><a href={`/news/${a.slug}`}>{a.title}</a></H>;
-  if (size === "text") return <article className="story-text">{title}<Meta a={a} cat={cat} /></article>;
-  if (size === "row") return (
-    <article className="story-row"><Cover a={a} /><div>{title}{a.dek && <Text as="p" color="secondary" maxLines={2} hasTruncateTooltip={false}>{a.dek}</Text>}<Meta a={a} cat={cat} /></div></article>
-  );
-  if (size === "lead") return (
-    <Surface className={`story-lead t-${a.cat_color}`} padding={0}><Cover a={a} eager /><div className="lead-body">{title}{a.dek && <Text as="p" type="large" color="inherit">{a.dek}</Text>}<Meta a={a} cat={cat} /></div></Surface>
-  );
-  return <Surface className="story-card" padding={0}><Cover a={a} /><div className="card-body">{title}<Meta a={a} cat={cat} /></div></Surface>;
+  const body = <>
+    <H level={level} textWrap="pretty"><a href={`/news/${a.slug}`}>{a.title}</a></H>
+    {size !== "text" && a.dek && <p className="sum">{a.dek}</p>}
+    <Meta a={a} cat={cat} />
+  </>;
+  return size === "text" ? <article className="story-text">{body}</article> : <article className={`story-${size}`}><Cover a={a} eager={size === "lead"} /><div className="txt">{body}</div></article>;
 };
 
 export const Heading = ({ children, href, h1, more = "सभी देखें" }: { children: ReactNode; href?: string; h1?: boolean; more?: string }) => (

@@ -155,8 +155,8 @@ export const CATEGORIES = [
 ] as const;
 
 export const DEFAULTS: Record<string, string> = {
-  site_name: "लेटेस्ट न्यूज़",
-  site_name_en: "Latest News",
+  site_name: "Latest News",
+  site_name_hi: "लेटेस्ट न्यूज़",
   tagline: "दिन भर की ज़रूरी ख़बरें, साफ़ हिंदी में",
   site_description: "देश, दुनिया, राजनीति, कारोबार, खेल और टेक की ताज़ा ख़बरें और आसान भाषा में पूरी जानकारी।",
   desk_name: "न्यूज़ डेस्क",

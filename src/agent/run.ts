@@ -48,13 +48,13 @@ Language:
 - Plain spoken-standard Hindi, as used in good newspapers. Use common English loanwords in Devanagari where people use them.
 - Open with what happened, to whom, where and when. Vary sentence length. One idea per paragraph.
 - Avoid filler, stock openings, sensational words, rhetorical questions and a summarising last paragraph.
-- Length follows the facts: 150 words is right for a few facts, 500 for many. Never pad.
+- Cover every fact you are given, with who, when, where and how for each. That usually makes 300 to 700 words. Write less when there are few facts. Never pad or repeat.
 Fields:
 - headline: specific and complete, under 90 characters, no clickbait.
 - dek: one sentence that adds something the headline leaves out.
 - slug: 4 to 7 lowercase English words joined by hyphens.
 - key_points: 2 to 4 short statements.
-- sections: leave the first heading empty. Add headings only when there are enough facts to need them.
+- sections: leave the first heading empty. After about every 120 words start a new section with a plain, specific heading.
 - seo_title: under 60 characters, with the words a reader would search for. seo_description: 120 to 155 characters.
 - category: one of ${cats}.
 - tags: 3 to 6 names or subjects in Hindi.`;
