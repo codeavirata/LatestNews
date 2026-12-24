@@ -114,7 +114,7 @@ async function makeDraft(clusterId: number, userId: number | null, instead = 0):
     tags: d.tags, seo_title: d.seo_title, seo_description: d.seo_description, slug: d.slug,
     no_ads: facts.flags.some((x) => ["death", "sexual_violence", "communal", "self_harm"].includes(x)),
   }, { status: "review", origin: "ai", cluster_id: clusterId, checks: { names, headlines: [d.headline, angle, d.seo_title].filter(Boolean), flags: facts.flags, single: single.map((f) => f.fact), singleUsed: useSingle, disagreements: facts.disagreements, unsupported, unchecked }, user_id: userId });
-  await run("update articles set photo_after=? where id=?", photo.failed ? now() + 6 * 3600e3 : DONE, id);
+  await run("update articles set photo_after=? where id=?", photo.failed ? now() + 3600e3 : DONE, id);
   await run("update clusters set status='drafted', article_id=?, note='' where id=?", id, clusterId);
   const { words } = await runChecks(id), outlets = new Set(items.map((i) => i.outlet)).size;
   const note = [`${words} words`, `${outlets} ${outlets === 1 ? "source" : "sources"}`, photo.note, reworded && `${reworded} close passages reworded`].filter(Boolean).join(", ");

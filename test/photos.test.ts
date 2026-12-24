@@ -9,12 +9,14 @@ const { aiSettings } = await import("../src/agent/ai.ts");
 
 /** A PNG header is all the site reads to learn a picture's size. The address makes each picture's bytes its own. */
 const png = (name: string, w = 1000, h = 660) => { const b = Buffer.alloc(200); Buffer.from([0x89, 0x50, 0x4e, 0x47, 13, 10, 26, 10]).copy(b); b.writeUInt32BE(w, 16); b.writeUInt32BE(h, 20); b.write(name, 30); return b; };
+const models = new Set<string>();
 let best = 1, subjects = ["city bus", "bus"], asked: any[] = [], down = false, commons: object = {}, same = "";
 globalThis.fetch = (async (input: any, init: any) => {
   const u = String(input?.url ?? input);
   if (u.endsWith("/robots.txt")) return new Response("", { status: 404 });
   if (u.includes("commons.wikimedia.org")) return new Response(JSON.stringify({ query: { pages: commons } }));
   if (/\.(jpg|png)$/.test(u)) return new Response(png(same || u));
+  models.add(u.match(/models\/([^:]+)/)?.[1] ?? "");
   if (down) return new Response(JSON.stringify({ error: { message: "quota" } }), { status: 429 });
   const q = JSON.parse(init.body), sys = q.systemInstruction.parts[0].text; asked.push({ sys, parts: q.contents[0].parts });
   return new Response(JSON.stringify({ candidates: [{ finishReason: "STOP", content: { parts: [{ text: JSON.stringify(sys.includes("Choose the one picture") ? { best, alt: "सड़क पर खड़ी एक बस" } : { name: "Sangam Vihar", subjects }) }] } }] }));
@@ -60,4 +62,8 @@ test("pictures by subject from Wikimedia Commons must allow commercial use", asy
   const file = (n: number, license: string) => ({ index: n, title: `File:Bus ${n}.jpg`, imageinfo: [{ url: `https://u/${n}.jpg`, descriptionurl: `https://commons.wikimedia.org/${n}`, mime: "image/jpeg", width: 1200, height: 800, extmetadata: { LicenseShortName: { value: license }, Artist: { value: "A" } } }] });
   commons = { a: file(1, "CC BY-SA 4.0"), b: file(2, "CC BY-NC 2.0"), c: file(3, "CC0"), d: file(4, "GFDL") };
   assert.deepEqual((await searchSubject("city bus")).map((c) => c.credit), ["प्रतीकात्मक तस्वीर: A, CC BY-SA 4.0, Wikimedia Commons", "प्रतीकात्मक तस्वीर: A, CC0, Wikimedia Commons"]);
+});
+test("photos use the light Gemini model, whatever reads the reports", async () => {
+  await setSetting("photo_subject", "1"); await setSetting("agent_model_facts", "gemini-3.5-flash"); models.clear();
+  assert.ok((await findPhoto(await aiSettings(), story, [])).id); assert.deepEqual([...models], ["gemini-3.1-flash-lite"]);
 });

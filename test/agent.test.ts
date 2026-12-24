@@ -161,9 +161,9 @@ test("a release is cut out of its page", () => {
   const r = extractRelease(release, "https://www.pib.gov.in/x"); assert.deepEqual(r.images.map((i) => i.url.split("/").at(-1)), ["small.png", "dam.png"]); assert.ok(r.published); assert.match(r.text, /^जल मंत्रालय[\s\S]*पूरा होगा।$/);
   assert.equal(extractRelease(release.replace(/प्रविष्टि तिथि: .*?M by/, "Posted On: 24 DEC 2026 4:46PM by"), "https://x.in/").published, Date.parse("2026-12-24T16:46+05:30"));
 });
-test("only openly licensed government photos are taken from Wikimedia Commons", async () => {
+test("only openly licensed photos are taken from Wikimedia Commons", async () => {
   const real = globalThis.fetch, file = (n: number, license: string, width = 2000) => ({ index: n, title: `File:Dam ${n}.jpg`, imageinfo: [{ url: `https://u/${n}.jpg`, thumburl: `https://u/${n}-1280.jpg`, descriptionurl: `https://c/${n}`, mime: "image/jpeg", width, height: width / 1.5, extmetadata: { LicenseShortName: { value: license }, Artist: { value: "<a>Ministry of Jal Shakti</a>" } } }] });
-  globalThis.fetch = (async () => new Response(JSON.stringify({ query: { pages: { a: file(2, "GODL-India"), b: file(1, "CC BY-SA 4.0"), c: file(3, "GODL-India", 300) } } }))) as typeof fetch;
+  globalThis.fetch = (async () => new Response(JSON.stringify({ query: { pages: { a: file(2, "GODL-India"), b: file(1, "CC BY-NC-SA 4.0"), c: file(3, "GODL-India", 300) } } }))) as typeof fetch;
   try { const r = await searchCommons("Polavaram Dam"); assert.equal(r.length, 1); assert.deepEqual([r[0].url, r[0].source, r[0].credit], ["https://u/2-1280.jpg", "https://c/2", "फ़ाइल फ़ोटो: Ministry of Jal Shakti, GODL-India, Wikimedia Commons"]); } finally { globalThis.fetch = real; }
 });
 test("words an outlet took from a release are not the outlet's own", () => {
