@@ -1,0 +1,236 @@
+{
+  "desh": [
+    {
+      "file": "desh-hawa-mahal.jpg",
+      "alt": "जयपुर का हवा महल",
+      "author": "VasenkaPhotography",
+      "license": "CC BY 2.0",
+      "license_url": "https://creativecommons.org/licenses/by/2.0/",
+      "source": "https://www.flickr.com/photos/vasenka/6923150407"
+    },
+    {
+      "file": "desh-kolkata-taxi.jpg",
+      "alt": "कोलकाता की सड़क पर पीली टैक्सी",
+      "author": "McKay Savage",
+      "license": "CC BY 2.0",
+      "license_url": "https://creativecommons.org/licenses/by/2.0/",
+      "source": "https://www.flickr.com/photos/mckaysavage/2799527250"
+    },
+    {
+      "file": "desh-hampi.jpg",
+      "alt": "हम्पी का एक प्राचीन मंदिर",
+      "author": "Deepak Sankaranarayanan",
+      "license": "CC BY 2.0",
+      "license_url": "https://creativecommons.org/licenses/by/2.0/",
+      "source": "https://www.flickr.com/photos/51045900@N00/5034734735"
+    }
+  ],
+  "duniya": [
+    {
+      "file": "duniya-un-assembly.jpg",
+      "alt": "संयुक्त राष्ट्र महासभा का सभागार",
+      "author": "Fiona Bradley",
+      "license": "CC BY 2.0",
+      "license_url": "https://creativecommons.org/licenses/by/2.0/",
+      "source": "https://www.flickr.com/photos/blisspix/7931002"
+    },
+    {
+      "file": "duniya-eu-parliament.jpg",
+      "alt": "स्ट्रासबर्ग में यूरोपीय संसद का सदन",
+      "author": "inyucho",
+      "license": "CC BY 2.0",
+      "license_url": "https://creativecommons.org/licenses/by/2.0/",
+      "source": "https://www.flickr.com/photos/inyucho/2331899782"
+    },
+    {
+      "file": "duniya-budapest.jpg",
+      "alt": "बुडापेस्ट में हंगरी का संसद भवन",
+      "author": "François  Philipp",
+      "license": "CC BY 2.0",
+      "license_url": "https://creativecommons.org/licenses/by/2.0/",
+      "source": "https://www.flickr.com/photos/frans16611/13201473104/"
+    }
+  ],
+  "rajniti": [
+    {
+      "file": "rajniti-mic.jpg",
+      "alt": "मेज़ पर रखा माइक",
+      "author": "Grant",
+      "license": "CC BY 2.0",
+      "license_url": "https://creativecommons.org/licenses/by/2.0/",
+      "source": "https://www.flickr.com/photos/visual_dichotomy/3623619145"
+    },
+    {
+      "file": "rajniti-chamber.jpg",
+      "alt": "एक संसद का खाली सदन",
+      "author": "Eva Van Wassenhove",
+      "license": "CC BY 2.0",
+      "license_url": "https://creativecommons.org/licenses/by/2.0/",
+      "source": "https://www.flickr.com/photos/eva-elfje/5550389306"
+    },
+    {
+      "file": "rajniti-studio-mic.jpg",
+      "alt": "पुराने ढंग का माइक",
+      "author": "ClubhouseStudio",
+      "license": "CC BY 2.0",
+      "license_url": "https://creativecommons.org/licenses/by/2.0/",
+      "source": "https://www.flickr.com/photos/clubhousestudio/6854781752"
+    }
+  ],
+  "karobar": [
+    {
+      "file": "karobar-coin.jpg",
+      "alt": "भारतीय सिक्के पर अशोक स्तंभ",
+      "author": "Surabhi Dhake",
+      "license": "CC BY 2.0",
+      "license_url": "https://creativecommons.org/licenses/by/2.0/",
+      "source": "https://www.flickr.com/photos/surabhidhake/3149612746"
+    },
+    {
+      "file": "karobar-share-prices.jpg",
+      "alt": "अख़बार में छपे शेयर भाव",
+      "author": "Andreas Poike",
+      "license": "CC BY 2.0",
+      "license_url": "https://creativecommons.org/licenses/by/2.0/",
+      "source": "https://www.flickr.com/photos/andreas_poike/9761565422"
+    },
+    {
+      "file": "karobar-calculator.jpg",
+      "alt": "मेज़ पर रखा कैलकुलेटर",
+      "author": "jakeandlindsay",
+      "license": "CC BY 2.0",
+      "license_url": "https://creativecommons.org/licenses/by/2.0/",
+      "source": "https://www.flickr.com/photos/jakeandlindsay/5639214967"
+    }
+  ],
+  "khel": [
+    {
+      "file": "khel-batter.jpg",
+      "alt": "क्रीज़ पर खड़ा क्रिकेट बल्लेबाज़",
+      "author": "DavideGorla",
+      "license": "CC BY 2.0",
+      "license_url": "https://creativecommons.org/licenses/by/2.0/",
+      "source": "https://www.flickr.com/photos/66321334@N00/4968514715"
+    },
+    {
+      "file": "khel-maidan.jpg",
+      "alt": "बेंगलुरु के मैदान में क्रिकेट मैच",
+      "author": "Shovon Chakraborty",
+      "license": "CC BY 2.0",
+      "license_url": "https://creativecommons.org/licenses/by/2.0/",
+      "source": "https://www.flickr.com/photos/20990961@N02/4384946752"
+    },
+    {
+      "file": "khel-village-cricket.jpg",
+      "alt": "हरे मैदान पर क्रिकेट मैच",
+      "author": "James Cridland",
+      "license": "CC BY 2.0",
+      "license_url": "https://creativecommons.org/licenses/by/2.0/",
+      "source": "https://www.flickr.com/photos/jamescridland/929043886/"
+    }
+  ],
+  "manoranjan": [
+    {
+      "file": "manoranjan-theatre.jpg",
+      "alt": "थिएटर की लाल कुर्सियां",
+      "author": "Jamie Sanford",
+      "license": "CC BY 2.0",
+      "license_url": "https://creativecommons.org/licenses/by/2.0/",
+      "source": "https://www.flickr.com/photos/jamiesworld/5044643563"
+    },
+    {
+      "file": "manoranjan-projector.jpg",
+      "alt": "फ़िल्म दिखाने वाला प्रोजेक्टर",
+      "author": "Stephen Bowler",
+      "license": "CC BY 2.0",
+      "license_url": "https://creativecommons.org/licenses/by/2.0/",
+      "source": "https://www.flickr.com/photos/50826080@N00/1259133133/"
+    },
+    {
+      "file": "manoranjan-concert.jpg",
+      "alt": "संगीत कार्यक्रम का मंच और दर्शक",
+      "author": "Liam Keane",
+      "license": "CC BY 2.0",
+      "license_url": "https://creativecommons.org/licenses/by/2.0/",
+      "source": "https://www.flickr.com/photos/keane/3091574143"
+    }
+  ],
+  "tech": [
+    {
+      "file": "tech-circuit.jpg",
+      "alt": "हरे सर्किट बोर्ड का नज़दीकी दृश्य",
+      "author": "Peter Shanks",
+      "license": "CC BY 2.0",
+      "license_url": "https://creativecommons.org/licenses/by/2.0/",
+      "source": "https://www.flickr.com/photos/botheredbybees/2389301872"
+    },
+    {
+      "file": "tech-dish.jpg",
+      "alt": "नीले आसमान के नीचे सैटेलाइट डिश",
+      "author": "Gerard Eviston",
+      "license": "CC BY 2.0",
+      "license_url": "https://creativecommons.org/licenses/by/2.0/",
+      "source": "https://www.flickr.com/photos/26652703@N02/2502519971"
+    },
+    {
+      "file": "tech-motherboard.jpg",
+      "alt": "कंप्यूटर का मदरबोर्ड",
+      "author": "Marc Lacoste",
+      "license": "CC BY 2.0",
+      "license_url": "https://creativecommons.org/licenses/by/2.0/",
+      "source": "https://www.flickr.com/photos/croco/5128451213"
+    }
+  ],
+  "shiksha": [
+    {
+      "file": "shiksha-library.jpg",
+      "alt": "पुस्तकालय में किताबों की अलमारियां",
+      "author": "Nazareth College",
+      "license": "CC BY 2.0",
+      "license_url": "https://creativecommons.org/licenses/by/2.0/",
+      "source": "https://www.flickr.com/photos/nazareth_college/8145376020"
+    },
+    {
+      "file": "shiksha-colours.jpg",
+      "alt": "रंगीन पेंसिलें",
+      "author": "Paul Tomlin",
+      "license": "CC BY 2.0",
+      "license_url": "https://creativecommons.org/licenses/by/2.0/",
+      "source": "https://www.flickr.com/photos/paultomlin/2209499274"
+    },
+    {
+      "file": "shiksha-pencil.jpg",
+      "alt": "चौकोर ख़ानों वाले काग़ज़ पर पेंसिल",
+      "author": "photosteve101",
+      "license": "CC BY 2.0",
+      "license_url": "https://creativecommons.org/licenses/by/2.0/",
+      "source": "https://www.flickr.com/photos/42931449@N07/5418395236"
+    }
+  ],
+  "sehat": [
+    {
+      "file": "sehat-tablets.jpg",
+      "alt": "सफ़ेद गोलियों का ढेर",
+      "author": "Christian Schnettelker",
+      "license": "CC BY 2.0",
+      "license_url": "https://creativecommons.org/licenses/by/2.0/",
+      "source": "https://www.flickr.com/photos/manoftaste-de/17783209085"
+    },
+    {
+      "file": "sehat-vegetables.jpg",
+      "alt": "बैंगन, मूली और गाजर",
+      "author": "Richard North",
+      "license": "CC BY 2.0",
+      "license_url": "https://creativecommons.org/licenses/by/2.0/",
+      "source": "https://www.flickr.com/photos/richardnorth/7180974096"
+    },
+    {
+      "file": "sehat-apples.jpg",
+      "alt": "हरे सेब",
+      "author": "Christopher Paquette",
+      "license": "CC BY 2.0",
+      "license_url": "https://creativecommons.org/licenses/by/2.0/",
+      "source": "https://www.flickr.com/photos/chpaquette/2195708014/"
+    }
+  ]
+}

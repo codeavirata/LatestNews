@@ -100,4 +100,6 @@ On Gemini's free tier, Google may use what is sent to it to improve its products
 
 ## Design
 
-Pages are React components rendered on the server with the [Astryx](https://www.npmjs.com/package/@astryxdesign/core) component library. Readers download no React. Colours, type and corner sizes live in `src/theme/khabarTheme.ts`: change them there, then run `npm run build:theme` and `npm run build`. Page styles are in `src/styles`, and `npm run build` writes them to `public/css`. Section titles and the menu hang from a line that continues the top stroke of the Hindi letters. Its position in `src/styles/site.css` is measured from the Anek font, so measure again if the font changes. Pages work with or without photos: a lead story without one gets a larger headline.
+Pages are React components rendered on the server with the [Astryx](https://www.npmjs.com/package/@astryxdesign/core) component library. Readers download no React. Colours, type and corner sizes live in `src/theme/khabarTheme.ts`: change them there, then run `npm run build:theme` and `npm run build`. Page styles are in `src/styles`, and `npm run build` writes them to `public/css`. Section titles stand on a grey line that starts in crimson, like the foot of the L in the logo.
+
+A story without its own photo gets a section photo from `public/stock`, captioned as a representative picture. Authors and licences are in `src/lib/stock.json` and shown on `/photos`; keep that file in step when you add or remove a photo. Admin > Settings turns section photos off.

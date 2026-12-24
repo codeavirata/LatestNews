@@ -17,6 +17,7 @@ const server = new Hono<{ Bindings: HttpBindings }>();
 const files = (cache: string) => serveStatic({ root: "./public", onFound: (_p, c) => { c.header("cache-control", cache); c.header("x-content-type-options", "nosniff"); } });
 server.use(compress());
 for (const dir of ["css", "js", "fonts"]) server.use(`/${dir}/*`, files("public, max-age=31536000, immutable"));
+server.use("/stock/*", files("public, max-age=604800"));
 for (const f of ["/favicon.svg", "/og.png", "/logo.png"]) server.get(f, files("public, max-age=86400"));
 server.all("*", (c) => app.fetch(c.req.raw, c.env));
 serve({ fetch: server.fetch, port: config.port }, (i) => console.log(`Listening on port ${i.port} for ${config.siteUrl}`));
