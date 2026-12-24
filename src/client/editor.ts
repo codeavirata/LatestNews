@@ -1,3 +1,4 @@
+import { words } from "../lib/words.ts";
 import { Editor, Node } from "@tiptap/core";
 import StarterKit from "@tiptap/starter-kit";
 import Image from "@tiptap/extension-image";
@@ -231,7 +232,30 @@ function start() {
   const on = (id: string, f: () => void) => { const e = $(id); if (e) e.onclick = f; };
   // Steps that remove something ask for a second press on the same button.
   const twice = (id: string, name: string) => { let armed = false; on(id, () => { if (armed) return void act(name); armed = true; $(id).textContent = "Press again to confirm"; setTimeout(() => { armed = false; $(id).textContent = name === "delete" ? "Delete article" : "Unpublish"; }, 4000); }); };
-  on("#reword", async () => { const b = $("#reword") as HTMLButtonElement; b.disabled = true; b.textContent = "Rewording"; await act("reword"); b.disabled = false; b.textContent = "Reword close passages"; });
+  /** Selects a marked passage, wherever it stands: in the story, the headline, the summary or the key points. */
+  const show = (passage: string): boolean => {
+    const want = words(passage), find = (text: string): [number, number] | null => {
+      const got = [...text.matchAll(/[\p{L}\p{M}\p{N}\u200c\u200d]+(?:,(?=\d)\d+)*/gu)], w = got.map((m) => words(m[0]).join(""));
+      for (let i = 0; i + want.length <= w.length; i++) if (want.every((x, k) => w[i + k] === x)) return [got[i].index!, got[i + want.length - 1].index! + got[i + want.length - 1][0].length];
+      return null;
+    };
+    for (const id of ["#title", "#dek", "#points"]) { const el = $(id) as HTMLTextAreaElement, at = find(el.value); if (at) { el.focus(); el.setSelectionRange(...at); el.scrollIntoView({ block: "center" }); return true; } }
+    for (const block of $("#editor").querySelectorAll<HTMLElement>("p,h2,h3")) {
+      const at = find(block.textContent ?? ""); if (!at) continue;
+      const range = document.createRange(), walk = document.createTreeWalker(block, NodeFilter.SHOW_TEXT); let pos = 0, begun = false;
+      for (let n = walk.nextNode(); n; n = walk.nextNode()) { const end = pos + n.textContent!.length; if (!begun && at[0] < end) { range.setStart(n, at[0] - pos); begun = true; } if (begun && at[1] <= end) { range.setEnd(n, at[1] - pos); break; } pos = end; }
+      block.closest<HTMLElement>("[contenteditable]")?.focus(); getSelection()!.removeAllRanges(); getSelection()!.addRange(range); block.scrollIntoView({ block: "center" }); return true;
+    }
+    return false;
+  };
+  document.querySelectorAll<HTMLButtonElement>("[data-find]").forEach((b) => (b.onclick = () => { if (!show(b.dataset.find!)) b.textContent = "Runs across two parts, or already changed"; }));
+  on("#reword", async () => { const b = $("#reword") as HTMLButtonElement; b.disabled = true; b.textContent = "Rewording";
+    const stop = (why: string) => { say(why, true); b.disabled = false; b.textContent = "Reword close passages"; };
+    if (!(await save())) return stop("Not saved. Check your connection and try again.");
+    let r = await send("reword", { version: st.version }); if (r.error) return stop(r.error);
+    say("Gemini is rewording. Please do not edit until it is done."); let lost = 0;
+    for (;;) { await new Promise((f) => setTimeout(f, 4000)); r = await send("reworded", {}); if (r.go) { dirty = false; location.href = r.go; return; } if (r.error && ++lost > 5) return stop(r.error); }
+  });
   on("#publish", () => act("publish")); on("#submit", () => act("submit")); on("#changes", () => act("changes", { note: val("#note") }));
   on("#schedule", () => act("schedule", { at: new Date(val("#at")).getTime() })); on("#add-correction", () => act("correction", { note: val("#correction") }));
   on("#update-live", () => save(true)); on("#recheck", async () => { dirty = true; if (await save()) location.reload(); });

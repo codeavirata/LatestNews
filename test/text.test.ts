@@ -1,7 +1,7 @@
 import "./setup.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { cleanHtml, fold, similarity, slugify, unsupportedNumbers } from "../src/lib/text.ts";
+import { cleanHtml, fold, matches, similarity, slugify, unsupportedNumbers } from "../src/lib/text.ts";
 import { extractArticle, parseFeed } from "../src/agent/feeds.ts";
 import { parseRobots, robotsAllows } from "../src/agent/fetch.ts";
 
@@ -30,6 +30,11 @@ test("names do not count as copied, the words around them do", () => {
   const own = "नई सड़क पर काम शुरू हो गया है। केंद्रीय सड़क परिवहन और राजमार्ग मंत्री नितिन गडकरी ने इसका शिलान्यास किया।", copied = "नितिन गडकरी ने बुधवार को नई सड़क की नींव रखी और काम की समय सीमा बताई";
   assert.ok(similarity(own, src).longestRun >= 9); assert.ok(similarity(own, src, names).longestRun < 4);
   const c = similarity(copied, src, names); assert.ok(c.longestRun >= 9); assert.match(c.passage, /नींव रखी/);
+});
+test("every passage shared with a source is found, not only the longest", () => {
+  const src = [{ text: "बस अचानक दीवार से जा टकराई और लोग घायल हुए। पुलिस ने मौके पर पहुंचकर जांच शुरू कर दी है" }];
+  const m = matches("कल सुबह बस अचानक दीवार से जा टकराई थी। बाद में पुलिस ने मौके पर पहुंचकर जांच शुरू की।", src);
+  assert.deepEqual(m.passages.length, 2); assert.equal(m.hits, 2 + 3); assert.deepEqual(matches("कुछ और ही बात यहां लिखी है", src), { passages: [], hits: 0 });
 });
 test("RSS and Atom feeds are read", () => {
   const rss = parseFeed(`<?xml version="1.0"?><rss><channel><item><title><![CDATA[पहली &amp; ख़बर]]></title><link>https://a.in/1</link><description>&lt;p&gt;सार&lt;/p&gt;</description><pubDate>Wed, 23 Dec 2026 10:00:00 IST</pubDate></item></channel></rss>`, Date.parse("2027-01-01"));

@@ -5,7 +5,7 @@ import type { Env } from "../types.ts";
 import { atLeast, limited, requireRole } from "../lib/auth.ts";
 import { config } from "../config.ts";
 import { agentRunning, later, redraft } from "../agent/run.ts";
-import { rewordArticle } from "../agent/reword.ts";
+import { DONE, rewording, startReword } from "../agent/reword.ts";
 import { assist, canAssist } from "../agent/assist.ts";
 import { blockers, createArticle, fullArticle, listPublished, publish, removeArticle, runChecks, saveArticle, search, snapshot, unpublish, wouldBlock, type ArticleInput } from "../lib/content.ts";
 import { dayKey, parseList, plain, slugify } from "../lib/text.ts";
@@ -154,6 +154,9 @@ workspace.get("/workspace/edit/:id", async (c) => {
   const extra = JSON.parse(a.checks || "{}");
   const talk = await all("select n.*,u.name from notes n left join users u on u.id=n.user_id where n.article_id=? order by n.id", a.id);
   const state = { id: a.id, version: a.version, status: a.status, body: a.body, live: a.status === "published", cover: a.cover_id };
+  const heads = extra.headlines?.length > 1 && !a.published_at && <details open><summary>Headlines to choose from</summary>
+            {extra.headlines.slice(0, 3).map((h: string, i: number) => <div className="idea" key={i}><span className="soft">{["Sharp and direct", "Angle", "For search"][i]}</span><p lang="hi">{h}</p><button type="button" className="quiet" data-headline={h}>Use</button></div>)}
+          </details>;
   return page(c, <Desk title={a.title ? "Edit article" : "New article"} path="/workspace/articles" user={u} wide {...notes(c)} actions={<>
       <Status of={a.status} /><span id="saved" role="status" className="soft"></span>
       <button type="button" className="quiet" id="focus">Focus</button><button type="button" className="quiet" id="history">History</button><button type="button" className="quiet" id="preview">Mobile preview</button>
@@ -174,15 +177,13 @@ workspace.get("/workspace/edit/:id", async (c) => {
           <p id="count" className="soft" lang="en"></p>
         </section>
         <aside className="panel">
-          {extra.headlines?.length > 1 && !a.published_at && <details open><summary>Headlines to choose from</summary>
-            {extra.headlines.slice(0, 3).map((h: string, i: number) => <div className="idea" key={i}><span className="soft">{["Sharp and direct", "Angle", "For search"][i]}</span><p lang="hi">{h}</p><button type="button" className="quiet" data-headline={h}>Use</button></div>)}
-          </details>}
+          {!k.tooClose && heads}
           {items.length > 0 && <details open><summary>Sources and checks</summary>
             <p className="soft">For editors only. Compare the facts with these reports.</p>
             <ul className="plain" lang="hi">{items.map((i) => <li><a href={i.url} target="_blank" rel="noopener noreferrer"><b>{i.outlet}</b> {i.title}</a></li>)}</ul>
             {k.cleared && <p className="soft">The text of these reports has been deleted, so the checks below are from before that. Open the links to compare.</p>}
             {k.similarity && <p className={k.tooClose ? "bad" : "good"}>{k.tooClose ? "Too close to a source. Publishing is blocked." : "Wording is different enough from every source."}<br /><span className="soft">Longest matching run: {k.similarity.longestRun} words. Overlap: {k.similarity.overlapPct}%.</span></p>}
-            {k.tooClose && <blockquote lang="hi">{k.similarity.passage}<br /><span className="soft">{k.similarity.outlet}</span></blockquote>}
+            {k.tooClose && <><p><b>Passages that match a source</b></p><ul lang="hi">{(k.passages?.length ? k.passages : [k.similarity.passage]).map((t: string) => <li key={t}>{t} <button type="button" className="quiet" data-find={t} lang="en">Show in text</button></li>)}</ul></>}
             {k.numbers?.length > 0 && <p className="warn">These numbers are in no report: {k.numbers.join(", ")}. Check each one.</p>}
             {extra.flags?.length > 0 && <p className="warn">Sensitive subject: {extra.flags.join(", ").replace(/_/g, " ")}.</p>}
             {extra.disagreements?.length > 0 && <><p><b>Reports disagree on</b></p><ul lang="hi">{extra.disagreements.map((d: string) => <li>{d}</li>)}</ul></>}
@@ -190,10 +191,11 @@ workspace.get("/workspace/edit/:id", async (c) => {
             {extra.unchecked && <p className="warn">The fact check did not run. Compare every fact with the reports.</p>}
             {k.releaseOverlapPct >= 30 && <p className="warn">{k.releaseOverlapPct}% of phrases match the government release. This is allowed, but reads like a copy.</p>}
             {extra.single?.length > 0 && <><p><b>{extra.singleUsed ? "Only one outlet reported these, so they may appear only as a media report's claim" : "Left out, only one outlet reported it"}</b></p><ul lang="hi">{extra.single.map((d: string) => <li>{d}</li>)}</ul></>}
-            {!["published", "scheduled"].includes(a.status) && !k.cleared && config.geminiKey && <div id="reword-box" hidden={!k.tooClose}><button type="button" id="reword">Reword close passages</button><p className="soft">Gemini rephrases only the passages that match a source, and keeps names, numbers and facts. Takes up to a minute. The old text stays in History.</p></div>}
+            {!["published", "scheduled"].includes(a.status) && !k.cleared && config.geminiKey && <div id="reword-box" hidden={!k.tooClose}><button type="button" id="reword">Reword close passages</button><p className="soft">Gemini rephrases only the passages that match a source, and keeps names, numbers and facts. It tries several times by itself, for up to four minutes. The old text stays in History.</p></div>}
             <button type="button" className="quiet" id="recheck">Save and check again</button>
             {a.origin === "ai" && ["draft", "review"].includes(a.status) && !k.cleared && <form method="post" action={`/workspace/edit/${a.id}/rewrite`}><button className="quiet" disabled={!config.geminiKey}>Write this story again</button><p className="soft">Reads every report again and makes a new draft, which can take a few minutes. This one moves to the archive.</p></form>}
           </details>}
+          {k.tooClose && heads}
           <details><summary>AI suggestions</summary>
             {config.geminiKey ? <><p className="soft">Reads the text as it is now and suggests. Nothing changes until you press Use. The text goes to Google Gemini, and on its free plan Google may use it, so leave out anything confidential.</p>
               <div className="acts"><button type="button" className="quiet" data-assist="headlines">Headlines</button><button type="button" className="quiet" data-assist="search">Search text and tags</button><button type="button" className="quiet" data-assist="summary">Summary and key points</button></div>
@@ -298,7 +300,13 @@ workspace.post("/workspace/api/:id/:act", async (c) => {
   if (act === "reword") {
     if (!config.geminiKey) return no("No Gemini key on the server yet.");
     if (Number(b.version) !== a.version) return no("This article changed since you opened it. Reload and look again.", 409);
-    try { const why = await rewordArticle(a.id, u.id); return c.json({ go: `/workspace/edit/${a.id}?${why ? "err" : "ok"}=${encodeURIComponent(why || "The close passages were reworded. Read them once, then publish.")}` }); } catch (e) { return no((e as Error).message); }
+    if (rewording.get(a.id) !== "") startReword(a.id, u.id);
+    return c.json({ started: true });
+  }
+  if (act === "reworded") {
+    const why = rewording.get(a.id); if (why === "") return c.json({ wait: true });
+    rewording.delete(a.id);
+    return c.json({ go: `/workspace/edit/${a.id}${why === undefined ? "" : why === DONE ? `?ok=${encodeURIComponent("The close passages were reworded. Read them once, then publish.")}` : `?err=${encodeURIComponent(why)}`}` });
   }
   if (act === "submit") {
     if (!["draft", "changes"].includes(a.status)) return no("This article is not a draft.", 409);

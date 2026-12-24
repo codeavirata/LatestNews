@@ -1,7 +1,7 @@
 import { all, audit, categories, now, one, run, settings, type Row } from "../db.ts";
 import { background } from "#platform";
 import { CLEARED, comparable, createArticle, runChecks } from "../lib/content.ts";
-import { escapeHtml } from "../lib/text.ts";
+import { escapeHtml, matches } from "../lib/text.ts";
 import { decide } from "./auto.ts";
 import { EDITOR_BRIEF } from "./brief.ts";
 import { clusterItems, clusterItemsOf, detach, mergeStories } from "./cluster.ts";
@@ -79,16 +79,17 @@ async function makeDraft(clusterId: number, userId: number | null, instead = 0):
   const least = Number(s.agent_min_words), usable = confirmed.length + (useSingle ? single.length : 0);
   if (usable < Math.min(10, Math.floor(least / 25)) && !items.some((i) => i.official && i.body)) return leave(`The reports hold only ${usable} facts, too few for a full story.`);
 
-  const cats = await categories();
+  const cats = await categories(), src = await comparable(clusterId);
+  let names = cleanNames(facts.names), reworded = 0;
+  const avoid = src ? [...new Set([...confirmed, ...single].flatMap((f) => matches(f.fact, src.outlets, names).passages))].slice(0, 40) : [];
   const d = await writeStory(s.agent_model_write, cap, s.agent_brief.trim() || EDITOR_BRIEF, cats.map((c) => `${c.slug} (${c.name})`).join(", "), Number(s.agent_words),
-    { releases: items.filter((i) => i.official && i.body), confirmed, single: useSingle ? single : [], disagreements: facts.disagreements });
+    { releases: items.filter((i) => i.official && i.body), confirmed, single: useSingle ? single : [], disagreements: facts.disagreements, avoid });
   if (draftWords(d) < least) return leave(`Gemini could write only ${draftWords(d)} words from these reports.`);
   // Wording that runs too close to an outlet is put right before anyone sees the draft. If this fails, the copy check still blocks it.
-  let names = cleanNames(facts.names), reworded = 0;
   try {
-    const src = await comparable(clusterId), at = 3 + d.key_points.length;
+    const at = 3 + d.key_points.length;
     if (src) {
-      const r = await rewordClose([d.headline, d.headline_angle ?? "", d.dek, ...d.key_points, ...d.sections.flatMap((x) => [x.heading ?? "", ...x.paragraphs])], src, names);
+      const r = await rewordClose([d.headline, d.headline_angle ?? "", d.dek, ...d.key_points, ...d.sections.flatMap((x) => [x.heading ?? "", ...x.paragraphs])], src, names, 1);
       [d.headline, d.headline_angle, d.dek] = r.texts; d.key_points = r.texts.slice(3, at);
       let n = at; for (const x of d.sections) { x.heading = r.texts[n++]; x.paragraphs = x.paragraphs.map(() => r.texts[n++]); }
       names = r.names; reworded = r.changed;

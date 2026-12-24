@@ -1,4 +1,6 @@
+import { fold, words } from "./words.ts";
 import sanitizeHtml from "sanitize-html";
+export { fold, words };
 
 /* ---------- Devanagari helpers ---------- */
 
@@ -36,14 +38,6 @@ export function slugify(input: string): string {
   return transliterate(input).normalize("NFKD").toLowerCase().replace(/['’]/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 80).replace(/-+$/, "") || "khabar";
 }
 
-/** Folds spelling variants so ज़/ज, हिंदी/हिन्दी and digits compare equal. */
-export function fold(input: string): string {
-  return input.normalize("NFD").replace(/़/g, "").replace(/[\u200c\u200d]/g, "")
-    .replace(/[ङञणनम]्(?=[क-ह])/g, "ं").replace(/ँ/g, "ं")
-    .replace(/[०-९]/g, (d) => String(d.charCodeAt(0) - 0x966)).toLowerCase();
-}
-
-export const words = (s: string): string[] => fold(s).replace(/(\d)[,](?=\d)/g, "$1").match(/[\p{L}\p{M}\p{N}]+/gu) ?? [];
 
 /* ---------- HTML ---------- */
 
@@ -104,18 +98,35 @@ export const dayKey = (t = Date.now()) => new Intl.DateTimeFormat("en-CA", { tim
 
 export interface Similarity { overlapPct: number; longestRun: number; passage: string; outlet: string }
 
+/** Gives the positions of the words that are not part of a name. */
+function withoutNames(names: string[]) {
+  const list = names.map(words).filter((n) => n.length).sort((a, b) => b.length - a.length);
+  return (all: string[]) => {
+    const at: number[] = [];
+    for (let i = 0; i < all.length; ) { const n = list.find((n) => n.every((w, k) => all[i + k] === w)); if (n) i += n.length; else at.push(i++); }
+    return at;
+  };
+}
+/** Every stretch of a text that shares five or more words in a row with a source, and how many five-word sequences that makes. */
+export function matches(text: string, sources: { text: string }[], names: string[] = []): { passages: string[]; hits: number } {
+  const strip = withoutNames(names), N = 5, grams = new Set<string>(), full = words(text), at = strip(full), passages: string[] = [];
+  for (const src of sources) { const all = words(src.text), s = strip(all).map((i) => all[i]); for (let i = 0; i + N <= s.length; i++) grams.add(s.slice(i, i + N).join(" ")); }
+  let hits = 0, from = -1, to = -1;
+  const close = () => { if (from >= 0) passages.push(full.slice(at[from], at[to] + 1).join(" ")); from = -1; };
+  for (let i = 0; i + N <= at.length; i++) {
+    if (!grams.has(at.slice(i, i + N).map((k) => full[k]).join(" "))) continue;
+    hits++; if (from >= 0 && i > to + 1) close(); if (from < 0) from = i; to = i + N - 1;
+  }
+  close();
+  return { passages, hits };
+}
 /**
  * How close a draft is to any one source: the share of the draft's five-word
  * sequences found in that source, and the longest run of identical words.
  * Names and official titles cannot be worded differently, so they do not count. The words around them still do.
  */
 export function similarity(draft: string, sources: { outlet: string; text: string }[], names: string[] = []): Similarity {
-  const list = names.map(words).filter((n) => n.length).sort((a, b) => b.length - a.length);
-  const strip = (all: string[]) => {
-    const at: number[] = [];
-    for (let i = 0; i < all.length; ) { const n = list.find((n) => n.every((w, k) => all[i + k] === w)); if (n) i += n.length; else at.push(i++); }
-    return at;
-  };
+  const strip = withoutNames(names);
   const full = words(draft), at = strip(full), d = at.map((i) => full[i]);
   let worst: Similarity = { overlapPct: 0, longestRun: 0, passage: "", outlet: "" };
   for (const src of sources) {
