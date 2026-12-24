@@ -356,6 +356,12 @@ body.wide { display: block; }
 .linkbox { display: flex; gap: 8px; padding: 8px 0; }
 .linkbox button { flex: none; }
 .ProseMirror { min-height: 50vh; padding: 20px 0; outline: 0; font: 400 1.35rem/1.78 Hind, "Noto Sans Devanagari", sans-serif; }
+#as-markdown:not([class*="astryx"]) { margin-left: auto; }
+#markdown { display: block; box-sizing: border-box; width: 100%; min-height: 50vh; margin: 16px 0; padding: 16px; border: 1px solid var(--line); border-radius: var(--r); background: var(--well); color: inherit; font: 400 1.15rem/1.75 var(--font-family-body); resize: none; overflow: hidden; }
+.signs { margin: 10px 0 0; }
+.signs div { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; padding: 6px 0; border-top: 1px solid var(--line); }
+.signs dt { font-weight: 600; overflow-wrap: anywhere; }
+.signs dd { margin: 0; color: var(--color-text-secondary); }
 .ProseMirror p { margin: 0 0 1.1em; }
 .ProseMirror :is(h2, h3) { margin: 1.3em 0 .4em; font: 700 1.7rem/1.35 var(--font-family-heading); }
 .ProseMirror h3 { font-size: 1.4rem; }

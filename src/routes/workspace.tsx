@@ -182,10 +182,12 @@ workspace.get("/workspace/edit/:id", async (c) => {
           <textarea id="dek" rows={1} placeholder="एक पंक्ति में ख़बर का सार" aria-label="Summary line" defaultValue={a.dek} />
           <div className="tools" role="toolbar" aria-label="Formatting" lang="en">
             <button type="button" data-cmd="undo" title="Undo" aria-label="Undo"><Icon name="undo" /></button><button type="button" data-cmd="redo" title="Redo" aria-label="Redo"><Icon name="redo" /></button>
-            <button type="button" data-cmd="bold"><b>Bold</b></button><Tools set={TOOLS} /><Menu label="More tools"><Tools set={MORE_TOOLS} /></Menu>
+            <button type="button" data-cmd="bold"><b>Bold</b></button><Tools set={TOOLS} /><Menu label="More tools"><Tools set={MORE_TOOLS} /></Menu><button type="button" id="as-markdown" aria-pressed="false" title="Write with signs such as ## and **">Markdown</button>
           </div>
           <div className="tools" id="table-tools" role="toolbar" aria-label="Table" lang="en" hidden>{[["row+", "Add row"], ["col+", "Add column"], ["row-", "Remove row"], ["col-", "Remove column"], ["table-", "Remove table"]].map(([d, l]) => <button key={d} type="button" data-table={d}>{l}</button>)}</div>
           <div id="editor"></div>
+          <div id="md" hidden><textarea id="markdown" rows={12} aria-label="Article body in Markdown" placeholder="यहां Markdown में लिखें।" spellCheck={false}></textarea>
+            <details lang="en"><summary>Markdown signs</summary><dl className="signs">{[["## Heading", "Heading"], ["### Small heading", "Small heading"], ["**words**", "Bold"], ["*words*", "Italic"], ["- first", "List"], ["1. first", "Numbered list"], ["> words", "Quote"], ["[words](https://…)", "Link"], ["![what it shows](/media/12)", "Photo, easiest with the Photo button"], ["A YouTube address on its own line", "Video"], ["An empty line", "New paragraph"]].map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl></details></div>
           <p id="count" className="soft" lang="en"></p>
         </section>
         <aside className="panel" aria-label="Before you publish">

@@ -4,23 +4,18 @@ import StarterKit from "@tiptap/starter-kit";
 import Image from "@tiptap/extension-image";
 import Placeholder from "@tiptap/extension-placeholder";
 import { TableKit } from "@tiptap/extension-table";
+import { DOMParser as Reader, DOMSerializer, type Node as Content } from "@tiptap/pm/model";
+import { block, type Doc, EMBED, tidy, toHtml, VIDEO_TITLE, youtubeId } from "./markdown.ts";
 
 /** A YouTube video, shown with YouTube's player that sets no cookies until it is played. */
 const Video = Node.create({
   name: "video", group: "block", atom: true, draggable: true,
-  addAttributes: () => ({ src: { default: "" }, title: { default: "YouTube वीडियो" } }),
+  addAttributes: () => ({ src: { default: "" }, title: { default: VIDEO_TITLE } }),
   parseHTML: () => [{ tag: "iframe[src]" }],
   renderHTML: ({ HTMLAttributes }) => ["iframe", { ...HTMLAttributes, loading: "lazy", allowfullscreen: "true" }],
   // A frame would swallow clicks, so while writing the video stands as its picture-sized card.
   addNodeView: () => ({ node }) => { const dom = document.createElement("div"); dom.className = "video"; dom.lang = "en"; dom.textContent = `YouTube video ${node.attrs.src.split("/").pop()}`; return { dom }; },
 });
-function youtubeId(address: string): string | null {
-  try {
-    const u = new URL(address.trim()), host = u.hostname.replace(/^(www|m)\./, "");
-    const id = host === "youtu.be" ? u.pathname.slice(1) : /^youtube(-nocookie)?\.com$/.test(host) ? u.searchParams.get("v") ?? u.pathname.split("/")[2] : null;
-    return id && /^[\w-]{11}$/.test(id) ? id : null;
-  } catch { return null; }
-}
 
 const $ = <T extends HTMLElement = HTMLElement>(s: string) => document.querySelector<T>(s)!;
 const val = (s: string) => ($(s) as HTMLInputElement | null)?.value ?? "";
@@ -148,10 +143,49 @@ function start() {
         return false;
       },
     },
-    onUpdate: () => { touch(); slash(); }, onSelectionUpdate: () => slash(), onBlur: () => { menu.hidden = true; },
+    onUpdate: () => { touch(); if (!plainView) slash(); else if (!fromText) area.value = asMarkdown(); }, onSelectionUpdate: () => { if (!plainView) slash(); }, onBlur: () => { menu.hidden = true; },
   });
-  const insertImage = () => openImages((m) => editor.chain().focus().setImage({ src: `/media/${m.id}`, alt: m.alt }).run());
-  const addTable = () => !editor.isActive("table") && editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run();
+
+  /* ---- Markdown view ---- */
+  // The same article as text with signs. The editor's own content stays the one that is saved: it follows what is typed here.
+  const area = $<HTMLTextAreaElement>("#markdown"); let plainView = false, fromText = false, behind = false, follow = 0;
+  const read = (html: string): Content => Reader.fromSchema(editor.schema).parse(new DOMParser().parseFromString(html, "text/html").body);
+  const isBlank = (n: Content) => n.type.name === "paragraph" && !n.content.size;
+  const filled = (doc: Content) => { const out: Content[] = []; doc.forEach((n) => { if (!isBlank(n)) out.push(n); }); return out; };
+  const shape = (nodes: Content[]) => JSON.stringify(nodes.map((n) => tidy(n.toJSON() as Doc))).replace(/\s+/g, " ");
+  const asHtml = (n: Content) => { const d = document.createElement("div"); d.append(DOMSerializer.fromSchema(editor.schema).serializeNode(n)); return d.innerHTML; };
+  /** Every block is read back at once. One that would come back different is written as HTML instead, so nothing is lost. */
+  function asMarkdown(): string {
+    const nodes = filled(editor.state.doc), out = nodes.map((n) => { const md = block(n.toJSON() as Doc); return md !== null && shape(filled(read(toHtml(md)))) === shape([n]) ? md : asHtml(n); });
+    // Two lists in a row would run together, so a remark that readers never see keeps them apart.
+    const md = out.map((t, i) => (i && /List$/.test(nodes[i].type.name) && nodes[i].type === nodes[i - 1].type ? `<!-- -->\n\n${t}` : t)).join("\n\n");
+    return shape(filled(read(toHtml(md)))) === shape(nodes) ? md : nodes.map(asHtml).join("\n\n");
+  }
+  const fit = () => { area.style.height = "auto"; area.style.height = `${area.scrollHeight + 2}px`; };
+  /** Brings the editor's content up to date with the text. */
+  function catchUp() { clearTimeout(follow); if (!behind) return; behind = false; fromText = true; editor.commands.setContent(read(toHtml(area.value)).toJSON(), { emitUpdate: true }); fromText = false; }
+  area.addEventListener("input", () => { behind = true; touch(); fit(); clearTimeout(follow); follow = window.setTimeout(catchUp, 400); });
+  function view(markdown: boolean, remember = true) {
+    if (markdown === plainView) return;
+    if (markdown) area.value = asMarkdown(); else catchUp();
+    plainView = markdown; menu.hidden = true; $("#editor").hidden = markdown; $("#md").hidden = !markdown; $(".linkbox")?.remove();
+    $("#as-markdown").setAttribute("aria-pressed", String(markdown)); if (markdown) fit(); tools();
+    if (remember) { try { localStorage.setItem("write", markdown ? "markdown" : "normal"); } catch { /* The choice is then not remembered. */ } focusBody(); }
+  }
+  const focusBody = (at: "start" | "end" | null = null) => { if (!plainView) { editor.commands.focus(at); return editor.view.focus(); } area.focus({ preventScroll: at === null }); if (at) area.setSelectionRange(...(at === "start" ? [0, 0] : [area.value.length, area.value.length]) as [number, number]); };
+  /** Writes at the cursor in a way that Undo can take back. */
+  const put = (t: string) => { area.focus(); if (!document.execCommand("insertText", false, t)) { area.setRangeText(t, area.selectionStart, area.selectionEnd, "end"); area.dispatchEvent(new Event("input")); } };
+  const around = (sign: string, end = sign, hint = "") => { const a = area.selectionStart, t = area.value.slice(a, area.selectionEnd) || hint; put(sign + t + end); area.setSelectionRange(a + sign.length, a + sign.length + t.length); };
+  /** Puts a sign before each chosen line, or takes it away when all have it. */
+  const before = (sign: string) => {
+    const from = area.value.lastIndexOf("\n", area.selectionStart - 1) + 1, stop = area.value.indexOf("\n", area.selectionEnd), lines = area.value.slice(from, stop < 0 ? undefined : stop).split("\n"), has = lines.every((l) => l.startsWith(sign));
+    area.setSelectionRange(from, stop < 0 ? area.value.length : stop); put(lines.map((l) => (has ? l.slice(sign.length) : sign + l.replace(/^(#+|[->]) /, ""))).join("\n"));
+  };
+  const own = (t: string) => { const a = area.value.slice(0, area.selectionStart), b = area.value.slice(area.selectionEnd); put(`${!a || a.endsWith("\n\n") ? "" : a.endsWith("\n") ? "\n" : "\n\n"}${t}${b.startsWith("\n\n") ? "" : b.startsWith("\n") ? "\n" : "\n\n"}`); };
+  /** Adds a block: in the normal view as it is, in the Markdown view as its text. */
+  const add = (json: Doc) => { if (plainView) own(block(json)!); else editor.chain().focus().insertContent(json).run(); };
+  const insertImage = () => openImages((m) => plainView ? add({ type: "image", attrs: { src: `/media/${m.id}`, alt: m.alt } }) : void editor.chain().focus().setImage({ src: `/media/${m.id}`, alt: m.alt }).run());
+  const addTable = () => plainView ? own("| शीर्षक | शीर्षक |\n| --- | --- |\n| | |\n| | |") : !editor.isActive("table") && editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run();
   /** One line under the toolbar that asks for an address. Pressing its button in the toolbar again puts it away. */
   function ask(id: string, hint: string, label: string, done: (v: string) => string | void) {
     const open = $(".linkbox"), same = open?.dataset.for === id; open?.remove(); if (same) return;
@@ -163,7 +197,7 @@ function start() {
   }
   const addVideo = () => ask("video", "https://www.youtube.com/watch?v=", "Add video", (v) => {
     const id = youtubeId(v); if (!id) return "Paste the address of one YouTube video.";
-    editor.chain().focus().insertContent({ type: "video", attrs: { src: `https://www.youtube-nocookie.com/embed/${id}` } }).run();
+    add({ type: "video", attrs: { src: EMBED + id } });
   });
   let looking = 0;
   async function find() {
@@ -172,7 +206,7 @@ function start() {
     const others = list.filter((a) => a.slug !== (val("#slug") || ($("#slug") as HTMLInputElement).placeholder));
     $("#find-list").replaceChildren(...others.map((a) => {
       const li = document.createElement("li"), b = document.createElement("button"); b.type = "button"; b.className = "quiet"; b.textContent = a.title;
-      b.onclick = () => { dialog("#d-find").close(); editor.chain().focus().insertContent({ type: "paragraph", content: [{ type: "text", marks: [{ type: "bold" }], text: "यह भी पढ़ें: " }, { type: "text", marks: [{ type: "link", attrs: { href: `/news/${a.slug}` } }], text: a.title }] }).run(); };
+      b.onclick = () => { dialog("#d-find").close(); add({ type: "paragraph", content: [{ type: "text", marks: [{ type: "bold" }], text: "यह भी पढ़ें: " }, { type: "text", marks: [{ type: "link", attrs: { href: `/news/${a.slug}` } }], text: a.title }] }); };
       li.append(b); return li;
     }));
     if (!others.length) $("#find-list").textContent = "कोई प्रकाशित ख़बर नहीं मिली।";
@@ -191,15 +225,19 @@ function start() {
       ask("link", "https://", "Add link", (href) => void editor.chain().focus().setLink({ href }).run());
     },
   };
-  document.querySelectorAll<HTMLElement>("[data-cmd]").forEach((b) => (b.onclick = () => { editor.view.focus(); cmds[b.dataset.cmd!](); }));
+  document.querySelectorAll<HTMLElement>("[data-cmd]").forEach((b) => (b.onclick = () => { if (plainView) return signs[b.dataset.cmd!](); editor.view.focus(); cmds[b.dataset.cmd!](); }));
+  const signs: Record<string, () => void> = {
+    undo: () => { area.focus(); document.execCommand("undo"); }, redo: () => { area.focus(); document.execCommand("redo"); }, bold: () => around("**"), italic: () => around("*"),
+    h2: () => before("## "), h3: () => before("### "), ul: () => before("- "), quote: () => before("> "), image: insertImage, video: addVideo, table: addTable, also: alsoRead, link: () => ask("link", "https://", "Add link", (href) => around("[", `](${href})`, "यहां पढ़ें")),
+  };
   const marks: Record<string, [string, object?]> = { bold: ["bold"], italic: ["italic"], h2: ["heading", { level: 2 }], h3: ["heading", { level: 3 }], ul: ["bulletList"], quote: ["blockquote"], link: ["link"] };
-  const tools = () => { for (const [k, m] of Object.entries(marks)) $(`[data-cmd=${k}]`).setAttribute("aria-pressed", String(editor.isActive(m[0], m[1]))); $("#table-tools").hidden = !editor.isActive("table"); };
+  const tools = () => { for (const [k, m] of Object.entries(marks)) $(`[data-cmd=${k}]`).setAttribute("aria-pressed", String(!plainView && editor.isActive(m[0], m[1]))); $("#table-tools").hidden = plainView || !editor.isActive("table"); };
   // Every change counts, also one that leaves the cursor where it was, such as turning a line into a heading.
   editor.on("transaction", tools);
 
   /* ---- saving ---- */
   const say = (t: string, bad = false) => { const s = $("#saved"); s.textContent = t; s.classList.toggle("bad", bad); const p = $("#p-err"); if (p) p.textContent = bad ? t : ""; };
-  const data = () => ({
+  const data = () => (catchUp(), {
     version: st.version, title: val("#title"), dek: val("#dek"), body: editor.getHTML(), category: val("#category"), series_id: val("#series"), author_id: val("#author"), cover_id: cover,
     tags: val("#tags").split(/[,،]/), key_points: val("#points").split("\n"), seo_title: val("#seo-title"), seo_description: val("#seo-desc"), slug: val("#slug"),
     featured: ($("#featured") as HTMLInputElement | null)?.checked, no_ads: ($("#no-ads") as HTMLInputElement | null)?.checked,
@@ -220,7 +258,7 @@ function start() {
   function touch() { dirty = edited = true; seo(); if (st.live) return say("Changes are not live yet"); say("Not saved yet"); clearTimeout(timer); timer = window.setTimeout(() => save(), 2000); }
   addEventListener("beforeunload", (e) => { if (dirty) e.preventDefault(); });
   addEventListener("keydown", (e) => { if ((e.ctrlKey || e.metaKey) && e.key === "s") { e.preventDefault(); save(st.live); } if (e.key === "Escape" && document.body.classList.contains("focus")) document.body.classList.remove("focus"); });
-  document.querySelectorAll("#composer input,#composer textarea,#composer select").forEach((el) => { if (!["keyword", "correction", "new-note", "tips-on"].includes(el.id)) el.addEventListener("input", touch); });
+  document.querySelectorAll("#composer input,#composer textarea,#composer select").forEach((el) => { if (!["markdown", "keyword", "correction", "new-note", "tips-on"].includes(el.id)) el.addEventListener("input", touch); });
   $("#keyword").addEventListener("input", seo);
   async function act(name: string, body: object = {}) {
     if (!st.live && !(await save())) return;
@@ -242,7 +280,7 @@ function start() {
       for (let i = 0; i + want.length <= w.length; i++) if (want.every((x, k) => w[i + k] === x)) return [got[i].index!, got[i + want.length - 1].index! + got[i + want.length - 1][0].length];
       return null;
     };
-    for (const id of ["#title", "#dek", "#points"]) { const el = $(id) as HTMLTextAreaElement, at = find(el.value); if (at) { el.focus(); el.setSelectionRange(...at); el.scrollIntoView({ block: "center" }); return true; } }
+    for (const id of ["#title", "#dek", "#points", ...(plainView ? ["#markdown"] : [])]) { const el = $(id) as HTMLTextAreaElement, at = find(el.value); if (at) { el.focus(); el.setSelectionRange(...at); el.scrollIntoView({ block: "center" }); return true; } }
     for (const block of $("#editor").querySelectorAll<HTMLElement>("p,h2,h3")) {
       const at = find(block.textContent ?? ""); if (!at) continue;
       const range = document.createRange(), walk = document.createTreeWalker(block, NodeFilter.SHOW_TEXT); let pos = 0, begun = false;
@@ -292,7 +330,7 @@ function start() {
   document.querySelectorAll<HTMLButtonElement>("[data-headline]").forEach((b) => (b.onclick = () => { fill("headlines", b.dataset.headline!); b.textContent = "Used"; }));
   document.querySelectorAll<HTMLButtonElement>("[data-assist]").forEach((b) => (b.onclick = async () => {
     const all = document.querySelectorAll<HTMLButtonElement>("[data-assist]"), box = $("#assist"); all.forEach((x) => (x.disabled = true)); box.textContent = "Thinking";
-    const r = await send("assist", { kind: b.dataset.assist, title: val("#title"), dek: val("#dek"), body: editor.getHTML() }); all.forEach((x) => (x.disabled = false));
+    catchUp(); const r = await send("assist", { kind: b.dataset.assist, title: val("#title"), dek: val("#dek"), body: editor.getHTML() }); all.forEach((x) => (x.disabled = false));
     if (r.error) { box.textContent = r.error; return; }
     const rows = Object.entries<string | string[]>(r).filter(([k]) => !($(FIELDS[k]) as HTMLInputElement).disabled).flatMap(([k, v]) => (k === "headlines" ? (v as string[]).map((x) => [k, x]) : [[k, k === "tags" ? (v as string[]).join(", ") : Array.isArray(v) ? v.join("\n") : v]])).filter(([, v]) => v);
     box.replaceChildren(...rows.map(([k, v]) => {
@@ -318,7 +356,11 @@ function start() {
       const i = node.textBetween(0, node.content.size, "\n", "\n").indexOf(find); if (i >= 0) at = [pos + 1 + i, pos + 1 + i + find.length]; return false;
     });
     if (!at) return false;
-    editor.view.dispatch(editor.state.tr.insertText(replace, at[0], at[1]).scrollIntoView()); return true;
+    // Only the letters that differ are replaced, so bold words and links around them stay.
+    const most = Math.min(find.length, replace.length); let a = 0, z = 0;
+    while (a < most && find[a] === replace[a]) a++;
+    while (z < most - a && find.at(-1 - z) === replace.at(-1 - z)) z++;
+    editor.view.dispatch(editor.state.tr.insertText(replace.slice(a, replace.length - z), at[0] + a, at[1] - z).scrollIntoView()); return true;
   }
   function drawTips() {
     const box = $("#tips"), n = tips.length; $("#tips-n").textContent = n ? `${n} new` : "";
@@ -354,7 +396,7 @@ function start() {
     reading = true; ($("#tips-now") as HTMLButtonElement).disabled = true; tipLine("Reading your article"); last = Date.now(); seen = letters(); typed = 0;
     const want = [["dek", "#dek"], ["key_points", "#points"], ["tags", "#tags"]].filter(([, id]) => empty(id)).map(([k]) => k);
     if (["#seo-title", "#seo-desc", "#slug"].some(empty)) want.push("google"); if (!cover) want.push("photo");
-    const r = await send("assist", { kind: "all", auto: byItself, want, title: val("#title"), dek: val("#dek"), section: val("#category"), body: editor.getHTML() });
+    catchUp(); const r = await send("assist", { kind: "all", auto: byItself, want, title: val("#title"), dek: val("#dek"), section: val("#category"), body: editor.getHTML() });
     reading = false; ($("#tips-now") as HTMLButtonElement).disabled = false;
     if (r.error) { resting = !!r.rest; return tipLine(r.error, !byItself && !r.rest); }
     resting = false; wide = false; tips = toTips(r); drawTips(); tipLine(tips.length ? "" : "Looks good. Nothing to suggest right now.");
@@ -404,7 +446,7 @@ function start() {
     const steps: [boolean, string, string, () => void, boolean][] = [
       [!!val("#title").trim(), "Headline", "Write a headline", () => goTo("#title"), true],
       [!!val("#dek").trim(), "Summary line", "Write a summary line", () => goTo("#dek"), false],
-      [chars >= 200, "Story", "Write the story, at least 200 letters", () => { dialog("#d-publish")?.close(); editor.commands.focus("end"); }, true],
+      [chars >= 200, "Story", "Write the story, at least 200 letters", () => { dialog("#d-publish")?.close(); focusBody("end"); }, true],
       [!!cover, "Cover photo", "Add a cover photo", () => goTo("#pick-cover"), false],
     ];
     const checks = $("#recheck")?.closest("details");
@@ -442,6 +484,8 @@ function start() {
     $("#seo-checks").replaceChildren(...rows.map(([ok, t]) => { const li = document.createElement("li"); li.className = ok ? "ok" : "todo"; li.textContent = `${ok ? "Done" : "To do"}: ${t}`; return li; }));
   }
   const grow = (t: HTMLTextAreaElement) => { t.style.height = "auto"; t.style.height = `${t.scrollHeight}px`; };
-  for (const id of ["#title", "#dek"]) { const t = $<HTMLTextAreaElement>(id); t.addEventListener("input", () => grow(t)); t.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); id === "#title" ? $("#dek").focus() : (editor.commands.focus("start"), editor.view.focus()); } }); document.fonts.ready.then(() => grow(t)); grow(t); }
+  for (const id of ["#title", "#dek"]) { const t = $<HTMLTextAreaElement>(id); t.addEventListener("input", () => grow(t)); t.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); id === "#title" ? $("#dek").focus() : focusBody("start"); } }); document.fonts.ready.then(() => grow(t)); grow(t); }
   seo(); tools();
+  on("#as-markdown", () => view(!plainView));
+  try { if (localStorage.getItem("write") === "markdown") view(true, false); } catch { /* The normal view then opens. */ }
 }
