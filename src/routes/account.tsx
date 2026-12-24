@@ -216,6 +216,8 @@ account.post("/invite/:t", async (c) => {
 });
 
 /* ---------- Google ---------- */
+/** Gmail ignores dots, and Google may report an address with other dots than the ones in the settings. */
+const mailbox = (e: string) => e.toLowerCase().replace(/^([^@]+)@(gmail|googlemail)\.com$/, (_, n: string) => `${n.replaceAll(".", "")}@gmail.com`);
 const callback = `${config.siteUrl}/auth/google/callback`;
 const cookie = { httpOnly: true, secure: isHttps, sameSite: "Lax" as const, path: "/auth", maxAge: 600 };
 account.get("/auth/google", (c) => {
@@ -249,6 +251,12 @@ account.get("/auth/google/callback", async (c) => {
     }
   }
   if (!u || u.disabled) return fail("यह खाता बंद है।");
+  // Google has just confirmed the address, so the owner named in the server's settings needs no invite link.
+  if (config.adminEmail && mailbox(email) === mailbox(config.adminEmail) && u.role !== "admin") {
+    await run("update users set role='admin', slug=coalesce(slug,?) where id=?", await uniqueUserSlug(u.name || "team"), u.id);
+    await audit(u.id, "user.role", u.email, `${u.role} → admin, named in the server settings`);
+    u.role = "admin";
+  }
   await startSession(c, u.id);
   return c.redirect(u.terms_at ? land(safeNext(k.next), u) : "/account/complete", 303);
 });
@@ -262,7 +270,7 @@ account.post("/account/complete", async (c) => {
   if (f.get("terms") !== "1" || !p.name || !p.occupation) return c.redirect("/account/complete", 303);
   await run("update users set name=?,country=?,occupation=?,topics=?,terms_at=? where id=?", p.name, p.country, p.occupation, p.topics, now(), u.id);
   if (f.get("newsletter") === "1") await subscribe(u.email, (await settings()).site_name);
-  return c.redirect("/account", 303);
+  return c.redirect(land("/account", u), 303);
 });
 account.get("/account", async (c) => {
   const u = c.get("user")!, q = c.req.query("done");
