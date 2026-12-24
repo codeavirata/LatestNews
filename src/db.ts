@@ -1,4 +1,6 @@
 import { createTables, execute } from "#platform";
+import { EDITOR_BRIEF } from "./agent/brief.ts";
+import { PIB_FEEDS } from "./agent/pib.ts";
 import type { Value } from "./types.ts";
 
 export type Row = Record<string, any>;
@@ -74,7 +76,7 @@ create virtual table if not exists article_fts using fts5(
 
 create table if not exists media (
   id integer primary key, mime text not null, bytes blob not null, width integer, height integer, size integer not null,
-  alt text not null default '', credit text not null default '', name text not null default '', user_id integer, created_at integer not null
+  alt text not null default '', credit text not null default '', source text not null default '', name text not null default '', user_id integer, created_at integer not null
 );
 create table if not exists bookmarks (
   user_id integer not null references users(id) on delete cascade, article_id integer not null references articles(id) on delete cascade,
@@ -122,12 +124,12 @@ create table if not exists audit (
 
 create table if not exists feeds (
   id integer primary key, outlet text not null, url text not null unique, category text not null default '',
-  enabled integer not null default 1, read_pages integer not null default 0,
+  enabled integer not null default 1, read_pages integer not null default 0, official integer not null default 0,
   last_fetch_at integer, last_ok_at integer, last_error text not null default '', last_count integer not null default 0
 );
 create table if not exists items (
   id integer primary key, feed_id integer not null references feeds(id) on delete cascade, outlet text not null, url text not null unique,
-  title text not null, summary text not null default '', body text not null default '', page_status text not null default '',
+  title text not null, summary text not null default '', body text not null default '', page_status text not null default '', images text not null default '[]',
   published_at integer not null, fetched_at integer not null, cluster_id integer
 );
 create index if not exists items_cluster on items(cluster_id);
@@ -140,6 +142,10 @@ create table if not exists agent_runs (
   id integer primary key, started_at integer not null, finished_at integer, trigger text not null,
   fetched integer not null default 0, new_items integer not null default 0, drafted integer not null default 0,
   published integer not null default 0, log text not null default ''
+);
+-- What auto-publish decided about each AI draft, newest decision only.
+create table if not exists auto_decisions (
+  article_id integer primary key, state text not null, reasons text not null default '[]', publish_at integer, at integer not null
 );
 create table if not exists ai_usage (day text not null, model text not null, calls integer not null default 0, primary key(day, model));
 `;
@@ -168,9 +174,12 @@ export const DEFAULTS: Record<string, string> = {
   stock_photos: "1", show_sources: "0", show_ai_label: "0", noindex: "1",
   ads_enabled: "0", ads_publisher: "", ads_slot_home: "", ads_slot_feed: "", ads_slot_article: "", ads_slot_end: "",
   agent_enabled: "0", agent_interval_min: "60", agent_min_outlets: "2", agent_window_hours: "24", agent_drafts_per_run: "3",
-  agent_model_facts: "gemini-3.1-flash-lite", agent_model_write: "gemini-3.5-flash", agent_daily_calls: "20",
+  agent_model_facts: "gemini-3.1-flash-lite", agent_model_write: "gemini-3.5-flash", agent_daily_calls: "20", agent_daily_calls_facts: "200",
+  agent_sources: "official_first", agent_words: "900", agent_use_single: "1", agent_brief: EDITOR_BRIEF, photo_release: "1", photo_commons: "1",
   similarity_run_words: "9", similarity_overlap_pct: "12",
-  autopublish: "0", autopublish_min_outlets: "3", autopublish_daily: "5", autopublish_categories: "[]",
+  autopublish: "0", autopublish_mode: "live", autopublish_paused_until: "0", autopublish_source: "official",
+  autopublish_min_outlets: "3", autopublish_daily: "5", autopublish_gap_min: "30", autopublish_delay_min: "15", autopublish_from: "6", autopublish_to: "23",
+  autopublish_min_words: "350", autopublish_photo: "0", autopublish_hold_single: "1", autopublish_hold: '["court","health_advice","election"]', autopublish_block_words: "", autopublish_categories: "[]",
 };
 
 /** Only feeds whose addresses were found listed publicly. Editors can add more in Admin. */
@@ -184,6 +193,7 @@ const FEEDS = [
   ["वनइंडिया हिंदी", "https://hindi.oneindia.com/rss/hindi-news-fb.xml"],
 ];
 
+/* The Press Information Bureau lets anyone reuse its material when the source is named: https://pib.gov.in/Content/102_2_Copyright-Policy.aspx. Its feeds are in agent/pib.ts. */
 let cache: Record<string, string> | null = null;
 export async function settings(): Promise<Record<string, string>> {
   if (!cache) {
@@ -204,14 +214,30 @@ export async function categories(): Promise<Row[]> {
 /** Call after changing a section, so every page sees it. */
 export const forgetCategories = () => { cats = null; };
 
+/** Adds a column to a table that an earlier version of the site made. */
+async function addColumn(table: string, column: string, type: string) {
+  if (!(await all(`pragma table_info(${table})`)).some((c) => c.name === column)) await run(`alter table ${table} add column ${column} ${type}`);
+}
 export async function migrate() {
   await createTables(SCHEMA);
+  await addColumn("media", "source", "text not null default ''");
+  await addColumn("feeds", "official", "integer not null default 0");
+  await addColumn("items", "images", "text not null default '[]'");
   if (!(await one("select 1 from categories"))) {
     for (const [i, c] of CATEGORIES.entries()) await run("insert into categories(slug,name,color,blurb,position) values(?,?,?,?,?)", ...c, i);
   }
   if (!(await one("select 1 from settings where key='feeds_seeded'"))) {
     for (const [outlet, url] of FEEDS) await run("insert or ignore into feeds(outlet,url) values(?,?)", outlet, url);
     await setSetting("feeds_seeded", "1");
+  }
+  if (!(await one("select 1 from settings where key='official_seeded'"))) {
+    // Paused at first: the bureau's firewall refuses the agent's name. An admin can resume each one.
+    for (const [outlet, url] of PIB_FEEDS) await run("insert or ignore into feeds(outlet,url,official,enabled) values(?,?,1,0)", outlet, url);
+    // The owner asked for every source to be read in full. robots.txt and paid pages are still respected, and each outlet has a switch.
+    await run("update feeds set read_pages=1");
+    // Auto-publish has new rules, so it starts off and the owner switches it on.
+    await setSetting("autopublish", "0");
+    await setSetting("official_seeded", "1");
   }
 }
 

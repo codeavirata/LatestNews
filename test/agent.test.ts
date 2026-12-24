@@ -4,8 +4,13 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { after, before, test } from "node:test";
 import { config } from "../src/config.ts";
-import { all, migrate, one, run, setSetting } from "../src/db.ts";
+import { all, DEFAULTS, migrate, now, one, run, setSetting, settings } from "../src/db.ts";
+import { act, decideAgain, nextSlot, publishQueued, reasonsToHold, takeDown } from "../src/agent/auto.ts";
+import { extractRelease } from "../src/agent/feeds.ts";
+import { searchCommons } from "../src/agent/photos.ts";
 import { runAgent } from "../src/agent/run.ts";
+import { withoutShared } from "../src/lib/text.ts";
+import { tick } from "../src/scheduler.ts";
 import { blockers, publish } from "../src/lib/content.ts";
 
 /* Three pretend outlets and a pretend Gemini. Story text is invented for the test. */
@@ -17,18 +22,31 @@ const feeds: Record<string, string> = {
   c: item("c1", "रामगढ़: नए पुल से 40 गांव जुड़े, शनिवार को उद्घाटन", "85 करोड़ रुपये से बने पुल का उद्घाटन शनिवार को हुआ।") + item("c2", "टेस्ट सीरीज पर टीम इंडिया का कब्जा, आखिरी मैच जीता", "भारत ने टेस्ट सीरीज जीत ली।"),
 };
 const seen: any[] = [];
-let copy = false, status = 200;
+let copy = false, status = 200, doubt = false, flags: string[] = [];
+/** A PNG header is all the site reads to learn a picture's size. */
+const png = (w: number, h: number) => { const b = Buffer.alloc(64); Buffer.from([0x89, 0x50, 0x4e, 0x47, 13, 10, 26, 10]).copy(b); b.writeUInt32BE(w, 16); b.writeUInt32BE(h, 20); return b; };
+const release = `<html><img src="/WriteReadData/specificdocs/photo/banner.png"><h2>पोलावरम बांध को मंज़ूरी</h2><div>प्रविष्टि तिथि: ${new Date(Date.now() + 5.5 * 3600e3).toUTCString().replace(/^\w+, (\d+) (\w+) (\d+) .*/, (_m, d, m, y) => `${+d} ${m.toUpperCase()} ${y}`)} 12:05AM by PIB Delhi</div>
+ <p>जल मंत्रालय ने पोलावरम बांध के अगले चरण को मंज़ूरी दी है और इस पर 900 करोड़ रुपये ख़र्च होंगे।</p><p><img src="/WriteReadData/userfiles/image/small.png"><img alt="बांध का दृश्य" src="/WriteReadData/userfiles/image/dam.png"></p><p>काम 18 महीने में पूरा होगा।</p><p>***</p><p>PU</p><span>(रिलीज़ आईडी: 1)</span><img src="/WriteReadData/userfiles/image/after.png"></html>`;
 const server = createServer((req, res) => {
   const base = `http://localhost:${(server.address() as AddressInfo).port}`;
   if (req.url === "/robots.txt") return void res.end("User-agent: *\nDisallow: /closed\n");
   if (req.url!.startsWith("/feed/")) return void res.end(`<rss><channel>${feeds[req.url!.at(-1)!].replaceAll("BASE", base)}</channel></rss>`);
+  if (req.url === "/greeting") return void res.end("<p>बधाई</p>");
+  if (req.url === "/release") return void res.end(release);
+  if (req.url!.endsWith("small.png")) return void res.end(png(80, 80));
+  if (req.url!.endsWith(".png")) return void res.end(png(1200, 700));
   if (req.url!.startsWith("/closed")) return void res.end("<rss><channel></channel></rss>");
   let b = ""; req.on("data", (d) => (b += d)).on("end", () => {
     const q = JSON.parse(b); seen.push({ url: req.url, user: q.contents[0].parts[0].text }); res.statusCode = status;
-    const facts = { same_event: true, disagreements: [], flags: [], facts: [{ fact: "शनिवार को रामगढ़ के नए पुल का लोकार्पण हुआ", reports: [1, 2, 3] }, { fact: "लागत 85 करोड़ रुपये", reports: [1, 2, 3] }, { fact: "40 गांव जुड़ेंगे", reports: [1, 2, 3] }, { fact: "सिर्फ़ एक जगह छपी बात", reports: [1] }] };
+    const asks = (t: string) => q.systemInstruction.parts[0].text.includes(t), answer = (o: object) => res.end(JSON.stringify({ candidates: [{ finishReason: "STOP", content: { parts: [{ text: JSON.stringify(o) }] } }] }));
+    if (status === 200 && asks("fact checker")) return void answer({ unsupported: doubt ? [{ statement: "ग़लत बात", problem: "No report says so." }] : [] });
+    if (status === 200 && asks("photo editor")) return void answer({ best: 1, alt: "नदी पर बना नया पुल" });
+    if (status === 200 && asks("You choose stories")) return void answer({ scores: q.contents[0].parts[0].text.split("\n").map((t: string, i: number) => ({ number: i + 1, score: /बधाई/.test(t) ? 1 : 7 })) });
+    const all3 = q.contents[0].parts[0].text.match(/<report number/g)?.map((_: string, i: number) => i + 1) ?? [];
+    const facts = { other_event: [], disagreements: [], flags, facts: [{ fact: "शनिवार को रामगढ़ के नए पुल का लोकार्पण हुआ", reports: all3 }, { fact: "लागत 85 करोड़ रुपये", reports: all3 }, { fact: "40 गांव जुड़ेंगे", reports: all3 }, { fact: "सिर्फ़ एक जगह छपी बात", reports: [all3.length] }] };
     const p = copy ? "रामगढ़ में नदी पर बने नए पुल का शनिवार को उद्घाटन हुआ। पुल की लागत 85 करोड़ रुपये है और 40 गांव जुड़ेंगे।" : "रामगढ़ के लोगों का इंतज़ार ख़त्म हुआ। शनिवार से नया पुल चालू है और आसपास की 40 बस्तियों तक सीधी सड़क पहुंच गई है।";
-    const draft = { headline: "रामगढ़ का नया पुल चालू", dek: "चालीस बस्तियों को सीधी सड़क मिली।", slug: "ramgarh-new-bridge-opens", key_points: ["ख़र्च 85 करोड़ रुपये"], sections: [{ heading: "", paragraphs: [p, "इस पर 85 करोड़ रुपये ख़र्च हुए हैं। पहले लोगों को नाव या लंबे चक्कर वाले रास्ते पर निर्भर रहना पड़ता था, अब सफ़र छोटा हो गया है।", "<b>x</b>"] }], seo_title: "रामगढ़ पुल", seo_description: "रामगढ़ पुल चालू", category: "desh", tags: ["रामगढ़"] };
-    res.end(JSON.stringify(status === 200 ? { candidates: [{ finishReason: "STOP", content: { parts: [{ text: JSON.stringify(req.url!.includes("lite") ? facts : draft) }] } }] } : { error: { message: "quota" } }));
+    const draft = { headline: "रामगढ़ का नया पुल चालू", dek: "चालीस बस्तियों को सीधी सड़क मिली।", slug: "ramgarh-new-bridge-opens", key_points: ["ख़र्च 85 करोड़ रुपये"], sections: [{ heading: "", paragraphs: [p, "इस पर 85 करोड़ रुपये ख़र्च हुए हैं। पहले लोगों को नाव या लंबे चक्कर वाले रास्ते पर निर्भर रहना पड़ता था, अब सफ़र छोटा हो गया है।", "<b>x</b>"] }], seo_title: "रामगढ़ पुल", seo_description: "रामगढ़ पुल चालू", category: "desh", tags: ["रामगढ़"], photo_search: "Ramgarh Bridge" };
+    res.end(JSON.stringify(status === 200 ? { candidates: [{ finishReason: "STOP", content: { parts: [{ text: JSON.stringify(asks("researcher") ? facts : draft) }] } }] } : { error: { message: "quota" } }));
   });
 });
 before(async () => {
@@ -38,7 +56,8 @@ before(async () => {
   await migrate(); await run("delete from feeds");
   for (const k of ["a", "b", "c"]) await run("insert into feeds(outlet,url) values(?,?)", `संस्था ${k}`, `${base}/feed/${k}`);
   await run("insert into feeds(outlet,url) values(?,?)", "बंद", `${base}/closed/feed`);
-  await setSetting("agent_drafts_per_run", "1"); await setSetting("agent_min_outlets", "3");
+  await setSetting("agent_drafts_per_run", "1"); await setSetting("agent_min_outlets", "3"); await setSetting("agent_daily_calls", "500"); await setSetting("agent_daily_calls_facts", "500"); await setSetting("photo_commons", "0");
+  for (const [k, v] of Object.entries({ autopublish_source: "any", autopublish_delay_min: "0", autopublish_gap_min: "0", autopublish_from: "0", autopublish_to: "0", autopublish_min_words: "10", autopublish_hold_single: "0" })) await setSetting(k, v);
 });
 after(() => { server.close(); server.closeAllConnections(); });
 
@@ -50,8 +69,8 @@ test("reads feeds, groups one event, drafts it for review and publishes nothing"
   const a = (await one("select * from articles where origin='ai'"))!;
   assert.equal(a.status, "review"); assert.equal(a.slug, "ramgarh-new-bridge-opens"); assert.ok(!a.body.includes("<b>"));
   assert.equal(JSON.parse(a.checks).tooClose, false); assert.deepEqual(JSON.parse(a.checks).single, ["सिर्फ़ एक जगह छपी बात"]);
-  // The writer is given facts only, not the outlets' sentences or single-outlet claims.
-  const w = seen.find((s) => !s.url.includes("lite")).user; assert.ok(!w.includes("नदी पर बने नए पुल का शनिवार")); assert.ok(!w.includes("सिर्फ़ एक जगह"));
+  // The writer is given facts only, never the outlets' sentences, and is told which facts rest on one outlet.
+  const w = seen.find((s) => !s.url.includes("lite")).user; assert.ok(!w.includes("नदी पर बने नए पुल का शनिवार")); assert.match(w, /सिर्फ़ एक जगह छपी बात \[one outlet only\]/);
   assert.match((await one("select last_error from feeds where outlet='बंद'"))!.last_error, /robots/);
 });
 test("a draft that copies a source cannot be published", async () => {
@@ -67,8 +86,68 @@ test("auto-publish works only when switched on and only for allowed sections", a
   await setSetting("autopublish_categories", '["desh"]'); assert.equal(await again(), "published");
   await setSetting("autopublish", "0"); assert.equal(await again(), "review");
 });
+const base = () => `http://localhost:${(server.address() as AddressInfo).port}`;
+/** A fresh draft of the bridge story, judged by auto-publish as it is set now. */
+const redo = async () => { const c = (await one("select cluster_id from articles where origin='ai' and title like '%पुल%'"))!.cluster_id; await run("delete from articles where cluster_id=?", c); await run("update clusters set status='new',article_id=null where id=?", c); await runAgent("test"); const a = (await one("select id,status,publish_at from articles where cluster_id=?", c))!; return { ...a, why: JSON.parse((await one("select reasons from auto_decisions where article_id=?", a.id))?.reasons ?? "[]").join("; ") } as { id: number; status: string; publish_at: number | null; why: string }; };
+
+test("auto-publish holds a draft for every reason it is given", async () => {
+  await setSetting("autopublish", "1");
+  const hold = async (k: string, v: string, why: RegExp) => { const was = (await settings())[k]; await setSetting(k, v); const a = await redo(); assert.equal(a.status, "review", k); assert.match(a.why, why); await setSetting(k, was); };
+  await hold("autopublish_source", "official", /No government source/);
+  await hold("autopublish_min_words", "900", /Too short/);
+  await hold("autopublish_photo", "1", /No photo/);
+  await hold("autopublish_hold_single", "1", /only one outlet/);
+  await hold("autopublish_block_words", "क्रिकेट, रामगढ़", /blocked word: रामगढ़/);
+  await hold("autopublish_paused_until", String(now() + 1e6), /paused/);
+  doubt = true; assert.match((await redo()).why, /fact check found 1 problem/); doubt = false;
+  flags = ["court"]; assert.match((await redo()).why, /court/); await setSetting("autopublish_hold", "[]"); assert.equal((await redo()).status, "published");
+  flags = ["minor"]; assert.match((await redo()).why, /minor/); flags = []; await setSetting("autopublish_hold", DEFAULTS.autopublish_hold);
+});
+test("a trial run publishes nothing", async () => {
+  await setSetting("autopublish_mode", "trial"); const a = await redo(); assert.equal(a.status, "review"); assert.equal((await one("select state from auto_decisions where article_id=?", a.id))!.state, "trial");
+  await setSetting("autopublish_mode", "live"); assert.deepEqual(await decideAgain(), { seen: 1, passed: 1 }); assert.equal((await one("select status from articles where id=?", a.id))!.status, "published");
+});
+test("queued stories wait, can be stopped, and go back to review when auto-publish is switched off", async () => {
+  await setSetting("autopublish_delay_min", "30");
+  const a = await redo(); assert.equal(a.status, "scheduled"); assert.ok(a.publish_at! > now() + 29 * 60e3);
+  const status = async () => (await one("select status from articles where id=?", a.id))!.status, due = async () => { const t = now() - 1; await run("update articles set publish_at=? where id=?", t, a.id); await run("update auto_decisions set publish_at=? where article_id=?", t, a.id); };
+  assert.deepEqual(await act(a.id, "stop", 1), []); assert.equal(await status(), "review"); assert.equal((await decideAgain()).seen, 0);
+  await act(a.id, "allow", 1); assert.equal(await status(), "scheduled");
+  await due(); await setSetting("autopublish_paused_until", String(now() + 1e6)); await tick(); assert.equal(await status(), "scheduled");
+  await setSetting("autopublish_paused_until", "0"); await setSetting("autopublish", "0"); await tick(); assert.equal(await status(), "review");
+  await setSetting("autopublish", "1"); await decideAgain(); await due(); assert.equal(await publishQueued(), 1); assert.equal(await status(), "published");
+  assert.equal(await takeDown(1, 1), 1); assert.equal(await status(), "archived"); await setSetting("autopublish_delay_min", "0");
+});
+test("publishing hours and gaps follow Indian time", () => {
+  const s = { autopublish_delay_min: "0", autopublish_gap_min: "30", autopublish_from: "6", autopublish_to: "23" }, ist = (t: string) => Date.parse(`2026-12-24T${t}+05:30`);
+  assert.equal(nextSlot(s, 0, ist("10:00")), ist("10:00")); assert.equal(nextSlot(s, ist("09:50"), ist("10:00")), ist("10:20"));
+  assert.equal(nextSlot(s, 0, ist("03:00")), ist("06:00")); assert.equal(nextSlot(s, 0, ist("23:30")), Date.parse("2026-12-25T06:00+05:30"));
+  const night = { ...s, autopublish_from: "20", autopublish_to: "4" }; assert.equal(nextSlot(night, 0, ist("02:00")), ist("02:00")); assert.equal(nextSlot(night, 0, ist("12:00")), ist("20:00"));
+});
+test("a government release is read whole and makes a story with its photo", async () => {
+  feeds.d = item("release", "पोलावरम बांध के अगले चरण को मंज़ूरी", "").replace(/<pubDate>.*<\/pubDate>/, "") + item("greeting", "मंत्री ने बधाई दी", "").replace(/<pubDate>.*<\/pubDate>/, "");
+  await run("insert into feeds(outlet,url,official) values('पीआईबी',?,1)", `${base()}/feed/d`); seen.length = 0;
+  await runAgent("test");
+  const a = (await one("select a.*,m.credit,m.source,m.width from articles a join media m on m.id=a.cover_id order by a.id desc"))!; assert.ok(a, (await one("select log from agent_runs order by id desc"))!.log);
+  assert.deepEqual([a.credit, a.source, a.width], ["फ़ोटो: पीआईबी", `${base()}/release`, 1200]);
+  const w = seen.find((s) => s.user.startsWith("<release>")).user; assert.match(w, /900 करोड़/); assert.ok(!/PU|by PIB/.test(w));
+  assert.equal(JSON.parse(a.checks).official, true); assert.equal((await one("select status from clusters where title like '%बधाई%'"))!.status, "new");
+  await run("update feeds set enabled=0 where official=1");
+});
+test("a release is cut out of its page", () => {
+  const r = extractRelease(release, "https://www.pib.gov.in/x"); assert.deepEqual(r.images.map((i) => i.url.split("/").at(-1)), ["small.png", "dam.png"]); assert.ok(r.published); assert.match(r.text, /^जल मंत्रालय[\s\S]*पूरा होगा।$/);
+  assert.equal(extractRelease(release.replace(/प्रविष्टि तिथि: .*?M by/, "Posted On: 24 DEC 2026 4:46PM by"), "https://x.in/").published, Date.parse("2026-12-24T16:46+05:30"));
+});
+test("only openly licensed government photos are taken from Wikimedia Commons", async () => {
+  const real = globalThis.fetch, file = (n: number, license: string, width = 2000) => ({ index: n, title: `File:Dam ${n}.jpg`, imageinfo: [{ url: `https://u/${n}.jpg`, thumburl: `https://u/${n}-1280.jpg`, descriptionurl: `https://c/${n}`, mime: "image/jpeg", width, height: width / 1.5, extmetadata: { LicenseShortName: { value: license }, Artist: { value: "<a>Ministry of Jal Shakti</a>" } } }] });
+  globalThis.fetch = (async () => new Response(JSON.stringify({ query: { pages: { a: file(2, "GODL-India"), b: file(1, "CC BY-SA 4.0"), c: file(3, "GODL-India", 300) } } }))) as typeof fetch;
+  try { const r = await searchCommons("Polavaram Dam"); assert.equal(r.length, 1); assert.deepEqual([r[0].url, r[0].source, r[0].credit], ["https://u/2-1280.jpg", "https://c/2", "फ़ाइल फ़ोटो: Ministry of Jal Shakti, GODL-India, Wikimedia Commons"]); } finally { globalThis.fetch = real; }
+});
+test("words an outlet took from a release are not the outlet's own", () => {
+  assert.equal(withoutShared("एक दो तीन चार पांच छह सात", ["शून्य दो तीन चार पांच छह"]), "एक zzshared zzshared zzshared zzshared zzshared सात");
+});
 test("the daily limit stops calls to Gemini", async () => {
-  await setSetting("agent_daily_calls", "1"); const n = seen.length;
-  const c = (await one("select cluster_id from articles where origin='ai'"))!.cluster_id; await run("delete from articles where origin='ai'"); await run("update clusters set status='new',article_id=null where id=?", c);
+  await setSetting("agent_daily_calls", "1"); await setSetting("agent_daily_calls_facts", "1"); await setSetting("autopublish", "0"); const n = seen.length;
+  const c = (await one("select cluster_id from articles where origin='ai' and title like '%पुल%'"))!.cluster_id; await run("delete from articles where cluster_id=?", c); await run("update clusters set status='new',article_id=null where id=?", c);
   await runAgent("test"); assert.equal(seen.length, n); assert.match((await one("select log from agent_runs order by id desc"))!.log, /Daily limit/);
 });

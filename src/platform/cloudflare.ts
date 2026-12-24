@@ -18,10 +18,11 @@ export async function createTables(schema: string) { storage.sql.exec(schema); }
 export const assetVersion = (_path: string) => String(env.VERSION?.id ?? "dev").slice(0, 8);
 
 const jobs: (() => Promise<unknown>)[] = [];
-/** The alarm gives the work its own time limit instead of ending it with the request. */
+/** An alarm gives each job its own time limit and its own share of requests to other sites. */
 export function background(job: () => Promise<unknown>) { jobs.push(job); void storage.setAlarm(Date.now()); }
 export async function runJobs() {
-  for (let job; (job = jobs.shift()); ) await job().catch((e) => console.error("background job", e));
+  await jobs.shift()?.().catch((e) => console.error("background job", e));
+  if (jobs.length) await storage.setAlarm(Date.now());
 }
 
 /** Requests from Cloudflare cannot reach a private network, so there is nothing to look up. */

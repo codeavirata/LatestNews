@@ -1,6 +1,6 @@
 import { all, audit, now, one, run, settings, type Row } from "../db.ts";
 import { config } from "../config.ts";
-import { cleanHtml, clip, dayKey, fold, parseList, plain, similarity, slugify, unsupportedNumbers } from "./text.ts";
+import { cleanHtml, clip, dayKey, fold, parseList, plain, similarity, slugify, unsupportedNumbers, withoutShared, words } from "./text.ts";
 
 const CARD = `a.id,a.slug,a.title,a.dek,a.category,a.published_at,a.updated_at,a.cover_id,a.author_id,a.is_sample,a.origin,
  c.name cat_name,c.color cat_color,m.alt cover_alt,m.width cover_w,m.height cover_h,u.name author_name,u.slug author_slug`;
@@ -11,7 +11,7 @@ export const listPublished = (where = "1=1", args: any[] = [], limit = 20, offse
 export const countPublished = async (where = "1=1", args: any[] = []) =>
   Number((await one(`select count(*) n from articles a where a.status='published' and ${where}`, ...args))!.n);
 export const fullArticle = (where: string, ...args: any[]) =>
-  one(`select a.*,c.name cat_name,c.color cat_color,m.alt cover_alt,m.credit cover_credit,m.width cover_w,m.height cover_h,
+  one(`select a.*,c.name cat_name,c.color cat_color,m.alt cover_alt,m.credit cover_credit,m.source cover_source,m.width cover_w,m.height cover_h,
    u.name author_name,u.slug author_slug,u.bio author_bio,s.title series_title,s.slug series_slug
    ${FROM} left join series s on s.id=a.series_id where ${where}`, ...args);
 
@@ -98,7 +98,7 @@ export async function removeArticle(id: number) {
   await run("delete from article_fts where rowid=?", id);
   await run("update clusters set status='dismissed', article_id=null where article_id=?", id);
   await run("update assignments set article_id=null where article_id=?", id);
-  for (const t of ["versions", "corrections", "bookmarks", "views", "notes", "editing"]) await run(`delete from ${t} where article_id=?`, id);
+  for (const t of ["auto_decisions", "versions", "corrections", "bookmarks", "views", "notes", "editing"]) await run(`delete from ${t} where article_id=?`, id);
   await run("delete from articles where id=?", id);
 }
 export async function unpublish(id: number, userId: number | null) {
@@ -126,17 +126,19 @@ export async function snapshot(id: number, userId: number | null, label: string)
 }
 
 /* ---------- checks ---------- */
-export interface Checks { similarity?: { overlapPct: number; longestRun: number; passage: string; outlet: string }; tooClose?: boolean; numbers?: string[]; flags?: string[]; outlets?: number }
+export interface Checks { similarity?: { overlapPct: number; longestRun: number; passage: string; outlet: string }; tooClose?: boolean; numbers?: string[]; flags?: string[]; outlets?: number; words?: number; official?: boolean; releaseOverlapPct?: number; single?: string[]; singleUsed?: boolean; unsupported?: string[]; unchecked?: boolean; disagreements?: string[] }
 
 const checkText = (a: { title: string; dek?: string; body?: string }, points: string[]) => [a.title, a.dek ?? "", points.join(". "), plain(a.body ?? "")].join(". ");
 async function compare(clusterId: number, text: string): Promise<Checks> {
   const s = await settings();
-  const src = (await all("select outlet,title,summary,body from items where cluster_id=?", clusterId)).map((i) => ({ outlet: i.outlet, text: `${i.title}. ${i.summary}. ${i.body}` }));
+  const src = (await all("select i.outlet,i.title,i.summary,i.body,f.official from items i join feeds f on f.id=i.feed_id where i.cluster_id=?", clusterId)).map((i) => ({ outlet: i.outlet as string, official: !!i.official, text: `${i.title}. ${i.summary}. ${i.body}` }));
   if (!src.length) return {};
-  const sim = similarity(text, src);
+  // Government releases may be reused, so words an outlet took from one do not count as the outlet's own.
+  const releases = src.filter((x) => x.official), outlets = src.filter((x) => !x.official).map((x) => ({ ...x, text: withoutShared(x.text, releases.map((r) => r.text)) }));
+  const sim = similarity(text, outlets);
   return {
     similarity: sim, tooClose: sim.longestRun >= Number(s.similarity_run_words) || sim.overlapPct >= Number(s.similarity_overlap_pct),
-    numbers: unsupportedNumbers(text, src.map((x) => x.text)), outlets: new Set(src.map((x) => x.outlet)).size,
+    numbers: unsupportedNumbers(text, src.map((x) => x.text)), outlets: new Set(src.map((x) => x.outlet)).size, official: releases.length > 0, releaseOverlapPct: similarity(text, releases).overlapPct, words: words(text).length,
   };
 }
 export async function runChecks(id: number): Promise<Checks> {
@@ -180,8 +182,10 @@ export async function publish(id: number, userId: number | null, how = "publish"
   return [];
 }
 
-export async function publishDue() {
+/** Publishes what people scheduled. `leave` holds articles that auto-publish keeps waiting. */
+export async function publishDue(leave = new Set<number>()) {
   for (const a of await all("select id from articles where status='scheduled' and publish_at<=?", now())) {
+    if (leave.has(Number(a.id))) continue;
     const why = await publish(a.id, null, "scheduled_publish");
     if (why.length) await run("update articles set status='review', publish_at=null, review_note=? where id=?", "Scheduled publish stopped: " + why.join(" "), a.id);
   }

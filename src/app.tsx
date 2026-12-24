@@ -7,6 +7,7 @@ import { one, settings } from "./db.ts";
 import { createInvite, loadUser, sha } from "./lib/auth.ts";
 import { account } from "./routes/account.tsx";
 import { admin } from "./routes/admin.tsx";
+import { autopublish } from "./routes/autopublish.tsx";
 import { newsroom } from "./routes/newsroom.tsx";
 import { pub } from "./routes/public.tsx";
 import { seo } from "./routes/seo.ts";
@@ -71,6 +72,7 @@ app.route("/", account);
 app.route("/", workspace);
 app.route("/", newsroom);
 app.route("/", admin);
+app.route("/", autopublish);
 app.route("/", pub);
 
 app.notFound(async (c) => page(c, <Page title="यह पन्ना नहीं मिला" path={c.req.path} user={c.get("user") ?? null} noindex>

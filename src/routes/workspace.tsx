@@ -1,4 +1,5 @@
 import { Hono, type Context } from "hono";
+import { sniff } from "../lib/images.ts";
 import { all, audit, categories, now, one, run, settings, type Row } from "../db.ts";
 import type { Env } from "../types.ts";
 import { atLeast, limited, requireRole } from "../lib/auth.ts";
@@ -100,7 +101,7 @@ workspace.get("/workspace/edit/:id", async (c) => {
   const editor = atLeast(u, "editor"), cats = await categories();
   const series = await all("select id,title from series order by id desc");
   const people = editor ? await all("select id,name from users where role<>'reader' and disabled=0 order by name") : [];
-  const items = a.cluster_id && editor ? await all("select outlet,title,url,page_status from items where cluster_id=? order by outlet", a.cluster_id) : [];
+  const items = a.cluster_id && editor ? await all("select outlet,title,url,page_status from items where cluster_id=? order by (select official from feeds f where f.id=feed_id) desc, outlet", a.cluster_id) : [];
   const k = a.cluster_id ? await runChecks(a.id) : {} as any;
   const extra = JSON.parse(a.checks || "{}");
   const talk = await all("select n.*,u.name from notes n left join users u on u.id=n.user_id where n.article_id=? order by n.id", a.id);
@@ -133,7 +134,10 @@ workspace.get("/workspace/edit/:id", async (c) => {
             {k.numbers?.length > 0 && <p className="warn">These numbers are in no report: {k.numbers.join(", ")}. Check each one.</p>}
             {extra.flags?.length > 0 && <p className="warn">Sensitive subject: {extra.flags.join(", ").replace(/_/g, " ")}.</p>}
             {extra.disagreements?.length > 0 && <><p><b>Reports disagree on</b></p><ul lang="hi">{extra.disagreements.map((d: string) => <li>{d}</li>)}</ul></>}
-            {extra.single?.length > 0 && <><p><b>Left out, only one outlet reported it</b></p><ul lang="hi">{extra.single.map((d: string) => <li>{d}</li>)}</ul></>}
+            {extra.unsupported?.length > 0 && <><p className="warn">The fact check questions these statements. Check each one.</p><ul lang="hi">{extra.unsupported.map((d: string) => <li key={d}>{d}</li>)}</ul></>}
+            {extra.unchecked && <p className="warn">The fact check did not run. Compare every fact with the reports.</p>}
+            {k.releaseOverlapPct >= 30 && <p className="warn">{k.releaseOverlapPct}% of phrases match the government release. This is allowed, but reads like a copy.</p>}
+            {extra.single?.length > 0 && <><p><b>{extra.singleUsed ? "Only one outlet reported these, so they may appear only as a media report's claim" : "Left out, only one outlet reported it"}</b></p><ul lang="hi">{extra.single.map((d: string) => <li>{d}</li>)}</ul></>}
             <button type="button" className="quiet" id="recheck">Save and check again</button>
           </details>}
           <details><summary>AI suggestions</summary>
@@ -303,13 +307,6 @@ workspace.get("/workspace/find.json", async (c) => {
 });
 
 /* ---------- media ---------- */
-/** Reads the real type from the file itself, not from what the browser claims. */
-function sniff(b: Uint8Array): string | null {
-  if (b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return "image/jpeg";
-  if (b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47) return "image/png";
-  const s = String.fromCharCode(...b.slice(0, 12));
-  return s.startsWith("RIFF") && s.endsWith("WEBP") ? "image/webp" : null;
-}
 workspace.get("/workspace/media.json", async (c) => c.json(await all("select id,alt,credit,width,height from media order by id desc limit 60")));
 workspace.post("/workspace/media", async (c) => {
   const u = c.get("user")!, b = await c.req.parseBody(), f = b.file;

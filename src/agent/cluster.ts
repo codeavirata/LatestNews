@@ -62,4 +62,10 @@ export async function clusterItems(windowMs: number): Promise<number> {
   }
   return touched.size;
 }
-export const clusterItemsOf = (id: number): Promise<Row[]> => all("select * from items where cluster_id=? order by published_at desc", id);
+/** A story's reports, government ones first. */
+export const clusterItemsOf = (id: number): Promise<Row[]> => all("select i.*,f.official from items i join feeds f on f.id=i.feed_id where i.cluster_id=? order by f.official desc, i.published_at desc", id);
+/** Moves reports that turned out to be about something else into stories of their own. */
+export async function detach(items: Row[], from: number) {
+  for (const it of items) await run("update items set cluster_id=? where id=?", (await run("insert into clusters(title,created_at,updated_at) values(?,?,?)", it.title, now(), now())).id, it.id);
+  await run("update clusters set outlets=(select count(distinct outlet) from items where cluster_id=?) where id=?", from, from);
+}

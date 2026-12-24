@@ -192,7 +192,7 @@ export async function articlePage(c: Context<Env>, a: Row, preview = false) {
             <button type="button" className="act" data-copy={url}><Icon name="link" /><span>लिंक कॉपी करें</span></button>
           </div>
         </header>
-        {a.cover_id ? <figure><Cover a={a} eager />{(a.cover_credit || a.cover_alt) && <figcaption>{a.cover_alt}{a.cover_credit && ` (${a.cover_credit})`}</figcaption>}</figure>
+        {a.cover_id ? <figure><Cover a={a} eager />{(a.cover_credit || a.cover_alt) && <figcaption>{a.cover_alt}{a.cover_credit && (a.cover_source ? <> (<a href={a.cover_source} rel="noopener nofollow">{a.cover_credit}</a>)</> : ` (${a.cover_credit})`)}</figcaption>}</figure>
           : drawn.stock ? <figure><Cover a={drawn} eager /><figcaption>प्रतीकात्मक तस्वीर। {drawn.stock.author}, <a href={drawn.stock.license_url} rel="license noopener">{drawn.stock.license}</a></figcaption></figure> : null}
         <div className="read">
           {a.is_sample ? <Banner status="info" title="यह साइट दिखाने के लिए रखा गया नमूना लेख है।" /> : null}
