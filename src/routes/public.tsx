@@ -11,7 +11,7 @@ import { Token } from "@astryxdesign/core/Token";
 import { all, categories, now, one, run, settings, type Row } from "../db.ts";
 import { config } from "../config.ts";
 import type { Env } from "../types.ts";
-import { countPublished, fullArticle, general, listPublished, pinned, search, trending } from "../lib/content.ts";
+import { countPublished, fullArticle, general, listPublished, pinned, search, TAG_MIN, TAGGED, trending } from "../lib/content.ts";
 import { clientIp, limited, token, validEmail } from "../lib/auth.ts";
 import { emailReady, mailLayout, sendMail } from "../lib/email.ts";
 import { STOCK } from "../lib/stock.ts";
@@ -56,7 +56,7 @@ pub.get("/", async (c) => {
     </Unit>
   ))}</div>;
   return page(c, <Page title={name} path="/" user={user} rail={false} ads={!!lead} jsonLd={[await website(), await organization(), itemList(recent)]}>
-      <h1 className="hide">{name}</h1>
+      <h1 className="hide">{name}: {s.tagline}</h1>
       {recent.some((a) => a.is_sample) && <p className="sample">साइट अभी तैयार हो रही है। यहां नमूना लेख दिख रहे हैं।</p>}
       {lead ? <>
         <div className="front">
@@ -114,13 +114,14 @@ const List = ({ items, cat, user, first }: { items: Row[]; cat?: boolean; user: 
   <div className="list">{items.map((a, i) => <Fragment key={a.id}><Card a={a} cat={cat} size={first && i === 0 ? "lead" : "row"} />{i === 5 && items.length > 8 && <Ad slot="feed" user={user} />}</Fragment>)}</div>
 );
 
-async function listing(c: any, o: { base: string; title: string; intro?: string; where?: string; args?: any[]; section?: string; jsonLd?: object[]; extra?: any; cat?: boolean }) {
+async function listing(c: any, o: { base: string; title: string; intro?: string; searchTitle?: string; description?: string; hide?: boolean; where?: string; args?: any[]; section?: string; jsonLd?: object[]; extra?: any; cat?: boolean }) {
   const at = pageNo(c);
   const items = await listPublished(o.where, o.args, PER + 1, (at - 1) * PER);
   if (at > 1 && !items.length) return c.notFound();
   const more = items.length > PER;
   const shown = items.slice(0, PER);
-  return page(c, <Page title={at > 1 ? `${o.title}, पन्ना ${at}` : o.title} description={o.intro} path={paged(o.base, at)} user={c.get("user")} section={o.section} ads={shown.length > 3} noindex={!shown.length}
+  const nth = (t: string) => (at > 1 ? `${t}, पन्ना ${at}` : t);
+  return page(c, <Page title={nth(o.title)} searchTitle={o.searchTitle && nth(o.searchTitle)} description={o.description || o.intro} path={paged(o.base, at)} user={c.get("user")} section={o.section} ads={shown.length > 3} noindex={!shown.length || o.hide}
       prev={at > 1 ? paged(o.base, at - 1) : undefined} next={more ? paged(o.base, at + 1) : undefined}
       jsonLd={[breadcrumbs([[o.title, o.base]]), itemList(shown), ...(o.jsonLd ?? [])]}>
       <Unit title={o.title} h1>
@@ -132,7 +133,7 @@ async function listing(c: any, o: { base: string; title: string; intro?: string;
   );
 }
 
-pub.get("/latest", (c) => listing(c, { base: "/latest", title: "ताज़ा ख़बरें", intro: "सबसे नई ख़बरें, समय के क्रम में।" }));
+pub.get("/latest", (c) => listing(c, { base: "/latest", title: "ताज़ा ख़बरें", searchTitle: "आज की ताज़ा ख़बरें, हिंदी समाचार", description: "देश, दुनिया, राजनीति, कारोबार, खेल और मनोरंजन की आज की ताज़ा ख़बरें और हिंदी समाचार, सबसे नई ख़बर सबसे ऊपर।", intro: "सबसे नई ख़बरें, समय के क्रम में।" }));
 pub.get("/trending", async (c) => {
   const items = await trending(20);
   return page(c, <Page title="ट्रेंडिंग ख़बरें" description="पिछले तीन दिनों में सबसे ज़्यादा पढ़ी गई ख़बरें।" path="/trending" user={c.get("user")} rail={false} ads={items.length > 3} jsonLd={[breadcrumbs([["ट्रेंडिंग", "/trending"]]), itemList(items)]}>
@@ -143,9 +144,10 @@ pub.get("/trending", async (c) => {
     </Page>,
   );
 });
-pub.get("/tag/:tag", (c) => {
+pub.get("/tag/:tag", async (c) => {
   const t = c.req.param("tag").slice(0, 80);
-  return listing(c, { base: `/tag/${encodeURIComponent(t)}`, title: t, where: "exists(select 1 from json_each(a.tags) where value=?)", args: [t] });
+  return listing(c, { base: `/tag/${encodeURIComponent(t)}`, title: t, searchTitle: `${t}: ताज़ा ख़बरें और समाचार`, description: `${t} से जुड़ी ताज़ा ख़बरें और समाचार हिंदी में।`,
+    hide: (await countPublished(TAGGED, [t])) < TAG_MIN, where: TAGGED, args: [t] });
 });
 pub.get("/series", async (c) => {
   const list = await all("select s.*,(select count(*) from articles a where a.series_id=s.id and a.status='published') n from series s order by s.id desc");
@@ -208,7 +210,7 @@ export async function articlePage(c: Context<Env>, a: Row, preview = false) {
   // A story with a "what happens next" ending shows its key numbers just before it. Others show theirs at the top.
   const next = points.length ? a.body.lastIndexOf(`<h2>${NEXT}</h2>`) : -1, end = next > 0 ? next : a.body.length, half = Math.min(cut, end);
   const box = points.length > 0 && <section className="points"><H level={2}>{next > 0 ? "मुख्य आँकड़े और तारीख़ें" : "मुख्य बातें"}</H><ul className="facts">{points.map((p) => <li key={p}>{p}</li>)}</ul></section>;
-  return page(c, <Page title={a.title} description={a.seo_description || a.dek || clip(plain(a.body), 155)} path={`/news/${a.slug}`} user={user} type="article" article={a} section={a.category} ads={ads} noindex={preview}
+  return page(c, <Page title={a.title} searchTitle={a.seo_title} description={a.seo_description || a.dek || clip(plain(a.body), 155)} path={`/news/${a.slug}`} user={user} type="article" article={a} section={a.category} ads={ads} noindex={preview || !!a.is_sample}
       image={a.cover_id && !general(a) ? `/media/${a.cover_id}` : undefined} jsonLd={[await newsArticle(a), breadcrumbs([[a.cat_name, `/${a.category}`], [a.title, `/news/${a.slug}`]])]}
       rail={latest.length > 0 && <Unit title="ताज़ा ख़बरें" href="/latest">{latest.map((x) => <Card key={x.id} a={x} size="text" />)}</Unit>}>
       <article className="box story">
@@ -399,5 +401,5 @@ pub.get("/media/:id", async (c) => {
 
 pub.get("/:cat", async (c, next) => {
   const cat = (await categories()).find((x) => x.slug === c.req.param("cat"));
-  return cat ? listing(c, { base: `/${cat.slug}`, title: cat.name, intro: cat.blurb, section: cat.slug, where: "a.category=?", args: [cat.slug], cat: false }) : next();
+  return cat ? listing(c, { base: `/${cat.slug}`, title: cat.name, searchTitle: `${cat.name} की ताज़ा ख़बरें, हिंदी समाचार`, description: `${cat.name} की ताज़ा ख़बरें और समाचार हिंदी में। ${cat.blurb}।`, intro: cat.blurb, section: cat.slug, where: "a.category=?", args: [cat.slug], cat: false }) : next();
 });

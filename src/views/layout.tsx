@@ -20,7 +20,10 @@ export const Raw = ({ html, className }: { html: string; className?: string }) =
 const Json = ({ data }: { data: object }) => <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(data).replace(/</g, "\\u003c") }} />;
 
 export interface PageProps {
-  title: string; description?: string; path: string; user: Row | null; children?: ReactNode;
+  title: string;
+  /** The title search engines show, when it should say more than the one on the page. */
+  searchTitle?: string;
+  description?: string; path: string; user: Row | null; children?: ReactNode;
   type?: "website" | "article"; image?: string; jsonLd?: object[]; noindex?: boolean; ads?: boolean; section?: string; article?: Row; prev?: string; next?: string;
   /** What stands above the usual side column, or `false` for a page without one. */
   rail?: ReactNode | false;
@@ -33,7 +36,7 @@ export const Page = async (p: PageProps) => {
   const cats = await categories();
   const url = config.siteUrl + p.path;
   const hidden = p.noindex || s.noindex === "1";
-  const title = p.path === "/" ? `${s.site_name}: ${s.tagline}` : `${p.title} | ${s.site_name}`;
+  const title = p.path === "/" ? `${s.site_name}: ${s.tagline}` : `${p.searchTitle || p.title} | ${s.site_name}`;
   const desc = p.description || s.site_description;
   const image = p.image ? config.siteUrl + p.image : `${config.siteUrl}/og.png`;
   const adsOn = p.ads && adsReady(s) && !atLeast(p.user, "writer");
@@ -50,20 +53,22 @@ export const Page = async (p: PageProps) => {
         <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
         <title>{title}</title>
         <meta name="description" content={desc} />
-        <meta name="robots" content={hidden ? "noindex, follow" : "index, follow, max-image-preview:large, max-snippet:-1"} />
-        <link rel="canonical" href={url} />
+        <meta name="robots" content={hidden ? "noindex, follow" : "index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1"} />
+        {!p.noindex && <link rel="canonical" href={url} />}
         {p.prev && <link rel="prev" href={config.siteUrl + p.prev} />}
         {p.next && <link rel="next" href={config.siteUrl + p.next} />}
         <meta property="og:site_name" content={s.site_name} />
         <meta property="og:locale" content="hi_IN" />
         <meta property="og:type" content={p.type ?? "website"} />
-        <meta property="og:title" content={p.title} />
+        <meta property="og:title" content={p.path === "/" ? title : p.title} />
         <meta property="og:description" content={desc} />
         <meta property="og:url" content={url} />
         <meta property="og:image" content={image} />
+        {p.image && p.article?.cover_alt && <meta property="og:image:alt" content={p.article.cover_alt} />}
         <meta name="twitter:card" content="summary_large_image" />
         {p.article && <meta property="article:published_time" content={new Date(p.article.published_at).toISOString()} />}
         {p.article && <meta property="article:modified_time" content={new Date(p.article.updated_at).toISOString()} />}
+        {p.article && <meta property="article:section" content={p.article.cat_name} />}
         <meta name="theme-color" content="#0c2a5c" />
         <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
         <link rel="alternate" type="application/rss+xml" title={s.site_name} href="/rss.xml" />

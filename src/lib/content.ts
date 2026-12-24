@@ -10,6 +10,9 @@ export const listPublished = (where = "1=1", args: any[] = [], limit = 20, offse
   all(`select ${CARD} ${FROM} where a.status='published' and ${where} order by a.published_at desc, a.id desc limit ? offset ?`, ...args, limit, offset);
 export const countPublished = async (where = "1=1", args: any[] = []) =>
   Number((await one(`select count(*) n from articles a where a.status='published' and ${where}`, ...args))!.n);
+export const TAGGED = "exists(select 1 from json_each(a.tags) where value=?)";
+/** Tag pages with fewer stories only repeat the story itself, so search engines are asked to skip them. */
+export const TAG_MIN = 3;
 export const fullArticle = (where: string, ...args: any[]) =>
   one(`select a.*,c.name cat_name,c.color cat_color,m.alt cover_alt,m.credit cover_credit,m.source cover_source,m.width cover_w,m.height cover_h,
    u.name author_name,u.slug author_slug,u.bio author_bio,s.title series_title,s.slug series_slug

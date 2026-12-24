@@ -34,6 +34,6 @@ export async function newsArticle(a: Row) {
     "@context": "https://schema.org", "@type": "NewsArticle", mainEntityOfPage: `${U}/news/${a.slug}`, headline: a.title, description: a.seo_description || a.dek,
     image: [a.cover_id && !general(a) ? `${U}/media/${a.cover_id}` : `${U}/og.png`], datePublished: new Date(a.published_at).toISOString(), dateModified: new Date(a.updated_at).toISOString(),
     author: a.author_slug ? { "@type": "Person", name: a.author_name, url: `${U}/author/${a.author_slug}` } : { "@type": "Organization", name: s.desk_name, url: `${U}/author/desk` },
-    publisher: await organization(), articleSection: a.cat_name, keywords: parseList(a.tags).join(", "), inLanguage: "hi-IN", isAccessibleForFree: true, wordCount: words(plain(a.body)).length,
+    publisher: { "@id": `${U}/#org`, "@type": "NewsMediaOrganization", name: s.site_name, url: U, logo: { "@type": "ImageObject", url: `${U}/logo.png`, width: 512, height: 512 } }, articleSection: a.cat_name, keywords: parseList(a.tags).join(", "), inLanguage: "hi-IN", isAccessibleForFree: true, wordCount: words(plain(a.body)).length,
   };
 }
