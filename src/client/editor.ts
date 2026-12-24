@@ -258,14 +258,15 @@ function start() {
   function touch() { dirty = edited = true; seo(); if (st.live) return say("Changes are not live yet"); say("Not saved yet"); clearTimeout(timer); timer = window.setTimeout(() => save(), 2000); }
   addEventListener("beforeunload", (e) => { if (dirty) e.preventDefault(); });
   addEventListener("keydown", (e) => { if ((e.ctrlKey || e.metaKey) && e.key === "s") { e.preventDefault(); save(st.live); } if (e.key === "Escape" && document.body.classList.contains("focus")) document.body.classList.remove("focus"); });
-  document.querySelectorAll("#composer input,#composer textarea,#composer select").forEach((el) => { if (!["markdown", "keyword", "correction", "new-note", "tips-on"].includes(el.id)) el.addEventListener("input", touch); });
+  document.querySelectorAll("#composer input,#composer textarea,#composer select").forEach((el) => { if (!["markdown", "keyword", "correction", "new-note", "tips-on", "anyway-ok"].includes(el.id)) el.addEventListener("input", touch); });
   $("#keyword").addEventListener("input", seo);
   async function act(name: string, body: object = {}) {
     if (!st.live && !(await save())) return;
     const r = await fetch(`/workspace/api/${st.id}/${name}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ version: st.version, ...body }) }).catch(() => null);
     const j = await r?.json().catch(() => null);
     if (!r?.ok) {
-      const box = $("#reword-box"); if (box && /too close/.test(j?.error ?? "")) { st.close = true; edited = false; seo(); box.hidden = false; dialog("#d-publish")?.close(); box.closest("details")!.open = true; box.scrollIntoView({ block: "center" }); }
+      const box = $("#reword-box"); if (/too close/.test(j?.error ?? "") && name === "publish" && (edited || !$("#close-list")) && $("#recheck")) { say(j.error, true); return void $("#recheck").click(); }
+      if (box && /too close/.test(j?.error ?? "")) { st.close = true; edited = false; seo(); box.hidden = false; dialog("#d-publish")?.close(); box.closest("details")!.open = true; box.scrollIntoView({ block: "center" }); }
       return say(j?.error ?? "That did not work. Try again.", true);
     }
     dirty = false; location.href = j.go;
@@ -290,6 +291,9 @@ function start() {
     return false;
   };
   document.querySelectorAll<HTMLButtonElement>("[data-find]").forEach((b) => (b.onclick = () => { if (!show(b.dataset.find!)) b.textContent = "Runs across two parts, or already changed"; }));
+  const listed = st.version, agreed = $("#anyway-ok") as HTMLInputElement | null;
+  if (agreed) agreed.onchange = () => { ($("#publish-anyway") as HTMLButtonElement).disabled = !agreed.checked; };
+  on("#publish-anyway", () => void act("publish", { anyway: true, seen: listed }));
   on("#reword", async () => { const b = $("#reword") as HTMLButtonElement; b.disabled = true; b.textContent = "Rewording";
     const stop = (why: string) => { say(why, true); b.disabled = false; b.textContent = "Reword close passages"; };
     if (!(await save())) return stop("Not saved. Check your connection and try again.");

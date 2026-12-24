@@ -138,7 +138,9 @@ export async function snapshot(id: number, userId: number | null, label: string)
 }
 
 /* ---------- checks ---------- */
-export interface Checks { headlines?: string[]; names?: string[]; passages?: string[]; similarity?: { overlapPct: number; longestRun: number; passage: string; outlet: string }; tooClose?: boolean; numbers?: string[]; flags?: string[]; outlets?: number; words?: number; official?: boolean; releaseOverlapPct?: number; single?: string[]; singleUsed?: boolean; unsupported?: string[]; unchecked?: boolean; cleared?: boolean; disagreements?: string[] }
+export interface Checks { headlines?: string[]; names?: string[]; passages?: string[]; similarity?: { overlapPct: number; longestRun: number; passage: string; outlet: string }; tooClose?: boolean; numbers?: string[]; flags?: string[]; outlets?: number; words?: number; official?: boolean; releaseOverlapPct?: number; single?: string[]; singleUsed?: boolean; unsupported?: string[]; unchecked?: boolean; cleared?: boolean; disagreements?: string[]; forced?: Forced }
+/** An admin published the article although its wording was this close to a source. */
+export interface Forced { by: number; at: number; longestRun: number; overlapPct: number }
 
 /** Marks a report whose text was deleted. Its name and link stay with the article. */
 export const CLEARED = "cleared";
@@ -183,31 +185,46 @@ export async function wouldBlock(id: number, i: ArticleInput): Promise<string[]>
   if (!i.title.trim()) out.push("Add a headline.");
   if (plain(i.body ?? "").length < 200) out.push("The body is too short. Write at least 200 characters.");
   const a = await one("select cluster_id,checks from articles where id=?", id);
-  if (a?.cluster_id && (await compare(a.cluster_id, checkText(i, i.key_points ?? []), JSON.parse(a.checks || "{}").names)).tooClose) out.push("The wording is too close to a source. Rewrite the marked passage, then try again.");
+  if (!a?.cluster_id) return out;
+  const old: Checks = JSON.parse(a.checks || "{}"), k = await compare(a.cluster_id, checkText(i, i.key_points ?? []), old.names), f = old.forced;
+  // An admin let this article through. Edits are fine as long as they bring it no closer to the source than it was then.
+  if (k.tooClose && !(f && k.similarity!.longestRun <= f.longestRun && k.similarity!.overlapPct <= f.overlapPct)) out.push("The wording is too close to a source. Rewrite the marked passage, then try again.");
   return out;
 }
 
-/** Why an article cannot go live yet. Empty means it can. */
-export async function blockers(id: number): Promise<string[]> {
+/** Why an article cannot go live yet. Empty means it can. `anyway` leaves out the wording check, and nothing else. */
+export async function blockers(id: number, anyway = false): Promise<string[]> {
   const a = await one("select * from articles where id=?", id);
   if (!a) return ["The article no longer exists."];
   const out: string[] = [];
   if (!a.title.trim()) out.push("Add a headline.");
   if (plain(a.body).length < 200) out.push("The body is too short. Write at least 200 characters.");
-  if ((await runChecks(id)).tooClose) out.push("The wording is too close to a source. Press \"Reword close passages\" under Sources and checks, or rewrite the marked passage yourself.");
+  if ((await runChecks(id)).tooClose && !anyway) out.push("The wording is too close to a source. Press \"Reword close passages\" under Sources and checks, or rewrite the marked passage yourself.");
   return out;
 }
 
 export async function publish(id: number, userId: number | null, how = "publish"): Promise<string[]> {
   const why = await blockers(id);
+  return why.length ? why : goLive(id, userId, how);
+}
+/** Publishes an article whose wording is too close to a source, because an admin decided so. Only a person can: auto-publish and the scheduler use `publish`. */
+export async function publishAnyway(id: number, adminId: number): Promise<string[]> {
+  const why = await blockers(id, true);
   if (why.length) return why;
+  const k: Checks = JSON.parse((await one("select checks from articles where id=?", id))!.checks || "{}");
+  if (!k.tooClose) return goLive(id, adminId, "publish");
+  const { longestRun = 0, overlapPct = 0, outlet = "" } = k.similarity ?? {};
+  await run("update articles set checks=? where id=?", JSON.stringify({ ...k, forced: { by: adminId, at: now(), longestRun, overlapPct } satisfies Forced }), id);
+  return goLive(id, adminId, "publish_anyway", `Wording too close to ${outlet || "a source"}: ${longestRun} words in a row, ${overlapPct}% overlap`);
+}
+async function goLive(id: number, userId: number | null, how: string, detail = ""): Promise<string[]> {
   const t = now();
   await run("update articles set status='published', published_at=coalesce(published_at,?), updated_at=?, publish_at=null, reviewer_id=coalesce(?,reviewer_id), review_note='', version=version+1 where id=?", t, t, userId, id);
   if ((await one("select featured from articles where id=?", id))!.featured === 1) await onlyLead(id);
   await run("update assignments set done=1 where article_id=?", id);
   await snapshot(id, userId, "Published");
   await reindex(id);
-  await audit(userId, `article.${how}`, `article:${id}`);
+  await audit(userId, `article.${how}`, `article:${id}`, detail);
   return [];
 }
 

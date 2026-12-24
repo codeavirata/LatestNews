@@ -9,7 +9,7 @@ import { later, redraft } from "../agent/run.ts";
 import { DONE, rewording, startReword } from "../agent/reword.ts";
 import { advise, assist, canAssist } from "../agent/assist.ts";
 import { QuotaError } from "../agent/gemini.ts";
-import { blockers, createArticle, fullArticle, listPublished, publish, removeArticle, runChecks, saveArticle, search, snapshot, unpublish, wouldBlock, type ArticleInput } from "../lib/content.ts";
+import { blockers, createArticle, fullArticle, listPublished, publish, publishAnyway, removeArticle, runChecks, saveArticle, search, snapshot, unpublish, wouldBlock, type ArticleInput } from "../lib/content.ts";
 import { dayKey, parseList, plain, slugify } from "../lib/text.ts";
 import { articlePage } from "./public.tsx";
 import { asset } from "../views/layout.tsx";
@@ -157,7 +157,10 @@ workspace.get("/workspace/edit/:id", async (c) => {
   const extra = JSON.parse(a.checks || "{}");
   const talk = await all("select n.*,u.name from notes n left join users u on u.id=n.user_id where n.article_id=? order by n.id", a.id);
   const doubts = editor && items.length ? [k.numbers?.length > 0, extra.flags?.length > 0, extra.disagreements?.length > 0, extra.unsupported?.length > 0, extra.unchecked, k.releaseOverlapPct >= 30].filter(Boolean).length : 0;
-  const state = { id: a.id, version: a.version, status: a.status, body: a.body, live, cover: a.cover_id, close: !!k.tooClose, doubts };
+  // Let through by an admin: the note says so, and nothing asks for rewording any more.
+  const forced = live && k.tooClose ? extra.forced : null, close = !!k.tooClose && !forced;
+  const forcer = forced ? (await one("select name from users where id=?", forced.by))?.name : "";
+  const state = { id: a.id, version: a.version, status: a.status, body: a.body, live, cover: a.cover_id, close, doubts };
   const heads = extra.headlines?.length > 1 && !a.published_at;
   return page(c, <Desk title={a.title ? "Edit article" : "New article"} path="/workspace/articles" user={u} wide {...notes(c)} actions={<>
       <span className="stage"><Status of={a.status} /></span><span id="saved" role="status" className="soft">{live ? "" : "Saved"}</span>
@@ -196,10 +199,14 @@ workspace.get("/workspace/edit/:id", async (c) => {
             <div className="field"><span className="label">Cover photo</span><div id="cover">{a.cover_id ? <img src={`/media/${a.cover_id}`} alt="" /> : null}</div><div className="acts"><button type="button" className="quiet" id="pick-cover">{a.cover_id ? "Change photo" : "Add a photo"}</button><button type="button" className="quiet" id="drop-cover" hidden={!a.cover_id}>Remove</button></div></div>
             <Pick id="category" label="Section" lang="hi" value={a.category} options={cats.map((x) => [x.slug, x.name])} />
           </section>
-          {items.length > 0 && <Box title="Sources and checks" open={k.tooClose || !heads} note={k.tooClose ? <span className="bad">Reword first</span> : doubts ? `${doubts} to check` : "All good"}>
-            {k.similarity && <p className={k.tooClose ? "bad" : "good"}>{k.tooClose ? "Too close to a source. It cannot be published until these passages are reworded." : "The wording is different enough from every source."}</p>}
-            {k.tooClose && <ul lang="hi">{(k.passages?.length ? k.passages : [k.similarity.passage]).map((t: string) => <li key={t}>{t} <button type="button" className="quiet" data-find={t} lang="en">Show in text</button></li>)}</ul>}
+          {items.length > 0 && <Box title="Sources and checks" open={close || !heads} note={close ? <span className="bad">Reword first</span> : doubts ? `${doubts} to check` : "All good"}>
+            {k.similarity && <p className={forced ? "warn" : close ? "bad" : "good"}>{forced ? `Too close to a source. ${forcer || "An admin"} published it anyway on ${when(forced.at)}. These passages match:` : close ? "Too close to a source. It cannot be published until these passages are reworded." : "The wording is different enough from every source."}</p>}
+            {k.tooClose && <ul lang="hi" id="close-list">{(k.passages?.length ? k.passages : [k.similarity.passage]).map((t: string) => <li key={t}>{t} <button type="button" className="quiet" data-find={t} lang="en">Show in text</button></li>)}</ul>}
             {!["published", "scheduled"].includes(a.status) && !k.cleared && hasAi() && <div id="reword-box" hidden={!k.tooClose}><button type="button" id="reword">Reword close passages</button><p className="soft">The AI rephrases only the passages that match a source, and keeps names, numbers and facts. It tries several times by itself, for up to four minutes. The old text stays under Older versions.</p></div>}
+            {close && !live && (atLeast(u, "admin") ? <details id="anyway"><summary>Publish without rewording</summary>
+              <p className="warn">The passages above match {k.similarity?.outlet ? <span lang="hi">{k.similarity.outlet}</span> : "a source"}. The publisher could object, or ask you to take the article down. Rewording first is safer.</p>
+              <label className="toggle"><input type="checkbox" id="anyway-ok" /><span>I have read the passages above and want to publish them as they are.<span className="soft">Your name and the time are kept in the activity log. Auto-publish never does this.</span></span></label>
+              <button type="button" className="danger" id="publish-anyway" disabled>Publish anyway</button></details> : <p className="soft">An admin can publish it without rewording.</p>)}
             {k.numbers?.length > 0 && <p className="warn">These numbers are in no report: {k.numbers.join(", ")}. Check each one.</p>}
             {extra.flags?.length > 0 && <p className="warn">Sensitive subject: {extra.flags.join(", ").replace(/_/g, " ")}.</p>}
             {extra.disagreements?.length > 0 && <><p><b>Reports disagree on</b></p><ul lang="hi">{extra.disagreements.map((d: string) => <li>{d}</li>)}</ul></>}
@@ -385,6 +392,13 @@ workspace.post("/workspace/api/:id/:act", async (c) => {
     await audit(u.id, "article.restore", `article:${a.id}`); return c.json({ go: `/workspace/edit/${a.id}` });
   }
   if (!editor) return no("Only editors can do this.", 403);
+  if (act === "publish" && b.anyway) {
+    if (!atLeast(u, "admin")) return no("Only an admin can publish wording that is too close to a source.", 403);
+    if (a.status === "published") return no("This article is already live.", 409);
+    // Saving raises the version, so the same number means the listed passages are still those of the text.
+    if (Number(b.seen) !== a.version) return no("The text changed after these passages were listed. Press Save and check again, then read the new list.", 409);
+    const why = await publishAnyway(a.id, u.id); return why.length ? no(why.join(" ")) : c.json({ go: `/news/${a.slug}` });
+  }
   if (act === "publish") {
     const why = await publish(a.id, u.id); return why.length ? no(why.join(" ")) : c.json({ go: `/news/${a.slug}` });
   }
