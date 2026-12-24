@@ -23,6 +23,9 @@ test("the key numbers stand just before what happens next, and nothing is lost o
   const show = async (slug: string, end: string) => { await createArticle({ title: slug, dek: "सार", slug, body: body.repeat(8) + end, key_points: ["85 करोड़ ख़र्च"], category: "desh" }, { status: "published", published_at: Date.now() - 9000 }); return (await app.request(`/news/${slug}`)).text(); };
   const h = await show("with-next", "<h2>आगे क्या होगा</h2><p>काम जून में शुरू होगा।</p>"), at = (t: string) => { assert.equal(h.split(t).length, 2, t); return h.indexOf(t); };
   assert.ok(at("मुख्य आँकड़े और तारीख़ें") < at("<h2>आगे क्या होगा</h2>")); assert.ok(h.lastIndexOf("परीक्षण के लिए") < at("मुख्य आँकड़े और तारीख़ें")); at("काम जून में शुरू होगा।");
+  const own = await show("own-numbers", "<h2>लीड</h2><h2>पूरी कहानी</h2><h3>लीड में बदलाव</h3><h2>मुख्य आंकड़े और तारीखें</h2><p>अपनी सूची।</p><h2>आगे क्या होगा</h2><p>काम।</p>");
+  for (const gone of ["85 करोड़ ख़र्च", "मुख्य आँकड़े", "<h2>लीड</h2>", "पूरी कहानी"]) assert.ok(!own.includes(gone), gone);
+  for (const kept of ["अपनी सूची।", "मुख्य आंकड़े और तारीखें", "लीड में बदलाव", "<h2>आगे क्या होगा</h2>"]) assert.ok(own.includes(kept), kept);
   const o = await show("without-next", ""); assert.ok(o.indexOf("मुख्य बातें") < o.indexOf("यह परीक्षण के लिए लिखा गया वाक्य है। यह"));
 });
 test("search finds variant spellings and ignores odd input", async () => {
