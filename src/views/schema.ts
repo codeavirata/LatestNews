@@ -1,5 +1,6 @@
 import { config } from "../config.ts";
 import { settings, type Row } from "../db.ts";
+import { general } from "../lib/content.ts";
 import { parseList, plain, words } from "../lib/text.ts";
 
 const U = config.siteUrl;
@@ -31,7 +32,7 @@ export async function newsArticle(a: Row) {
   const s = await settings();
   return {
     "@context": "https://schema.org", "@type": "NewsArticle", mainEntityOfPage: `${U}/news/${a.slug}`, headline: a.title, description: a.seo_description || a.dek,
-    image: [a.cover_id ? `${U}/media/${a.cover_id}` : `${U}/og.png`], datePublished: new Date(a.published_at).toISOString(), dateModified: new Date(a.updated_at).toISOString(),
+    image: [a.cover_id && !general(a) ? `${U}/media/${a.cover_id}` : `${U}/og.png`], datePublished: new Date(a.published_at).toISOString(), dateModified: new Date(a.updated_at).toISOString(),
     author: a.author_slug ? { "@type": "Person", name: a.author_name, url: `${U}/author/${a.author_slug}` } : { "@type": "Organization", name: s.desk_name, url: `${U}/author/desk` },
     publisher: await organization(), articleSection: a.cat_name, keywords: parseList(a.tags).join(", "), inLanguage: "hi-IN", isAccessibleForFree: true, wordCount: words(plain(a.body)).length,
   };

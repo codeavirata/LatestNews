@@ -74,14 +74,14 @@ export async function createArticle(i: ArticleInput, extra: { status?: string; o
 /** Saves edits. Returns null when someone else saved a newer version first. */
 export async function saveArticle(id: number, i: ArticleInput, version: number, userId: number | null): Promise<number | null> {
   const a = norm(i);
-  const old = await one("select published_at, slug, status, featured from articles where id=?", id);
+  const old = await one("select published_at, slug, status, featured, cover_id from articles where id=?", id);
   if (!old) return null;
   // The composer only switches the lead on and off. Other places on the home page are set on their own page.
   if (!a.featured && old.featured > 1) a.featured = old.featured;
   // The address is fixed once an article has been public, so links keep working.
   const slug = old.published_at ? old.slug : (i.slug || a.title) ? await uniqueSlug(i.slug || a.title, id) : old.slug;
   const r = await run(`update articles set slug=?,title=?,dek=?,body=?,key_points=?,category=?,series_id=?,author_id=?,cover_id=?,tags=?,seo_title=?,seo_description=?,no_ads=?,featured=?,
-    version=version+1,updated_at=? where id=? and version=?`,
+    version=version+1,updated_at=?${old.cover_id && !a.cover_id ? ",photo_after=8e15" : ""} where id=? and version=?`,
     slug, a.title, a.dek, a.body, a.key_points, a.category, a.series_id, a.author_id, a.cover_id, a.tags, a.seo_title, a.seo_description, a.no_ads, a.featured, now(), id, version);
   if (!r.changes) return null;
   if (a.featured === 1 && old.status === "published") await onlyLead(id);
@@ -92,6 +92,10 @@ export async function saveArticle(id: number, i: ArticleInput, version: number, 
   await reindex(id);
   return version + 1;
 }
+/** Opens the credit of a general photo, one that shows the same kind of thing as the news and not the event itself. */
+export const REPRESENTS = "प्रतीकात्मक तस्वीर";
+/** A general photo carries its label on the page only, so shared links and search engines do not get it. */
+export const general = (a: Row) => String(a.cover_credit ?? "").startsWith(REPRESENTS);
 const onlyLead = (id: number) => run("update articles set featured=0 where id<>? and featured=1", id);
 /** Removes an article with everything that hangs on it. */
 export async function removeArticle(id: number) {
