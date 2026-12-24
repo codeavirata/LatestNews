@@ -25,9 +25,9 @@ async function assertPublic(u: URL) {
   if ((await resolveHost(host)).some(privateIp)) throw new Error("Private address refused");
 }
 
-async function get(url: URL, accept: string) {
+async function get(url: URL, accept: string, more: { headers?: Record<string, string>; method?: string; body?: string } = {}) {
   await assertPublic(url);
-  return fetch(url, { redirect: "manual", headers: { "user-agent": UA, accept, "accept-language": "hi,en;q=0.5" }, signal: AbortSignal.timeout(20_000) });
+  return fetch(url, { ...more, redirect: "manual", headers: { "user-agent": UA, accept, "accept-language": "hi,en;q=0.5", ...more.headers }, signal: AbortSignal.timeout(20_000) });
 }
 async function readBytes(res: Response): Promise<Buffer> {
   const chunks: Uint8Array[] = [];
@@ -108,8 +108,10 @@ export const politeFetch = async (url: string, accept = "*/*"): Promise<string> 
 export const politeImage = async (url: string): Promise<Uint8Array> => new Uint8Array(await readBytes(await politeGet(url, "image/jpeg, image/png")));
 
 /** For a service's public API, which is made for programs. robots.txt covers its pages, not its API. */
-export async function apiJson(url: string): Promise<any> {
-  const res = await get(new URL(url), "application/json");
+export async function apiJson(url: string, send: { token?: string; json?: object; form?: Record<string, string> } = {}): Promise<any> {
+  const headers: Record<string, string> = send.token ? { authorization: `Bearer ${send.token}` } : {}, body = send.json ? JSON.stringify(send.json) : send.form && String(new URLSearchParams(send.form));
+  if (body) headers["content-type"] = send.json ? "application/json" : "application/x-www-form-urlencoded";
+  const res = await get(new URL(url), "application/json", { headers, ...(body && { method: "POST", body }) });
   if (!res.ok) throw new Error(`${new URL(url).host} answered with status ${res.status}`);
   return JSON.parse(await readText(res));
 }

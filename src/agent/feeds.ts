@@ -48,6 +48,30 @@ export async function fetchFeed(feed: Row, windowMs: number): Promise<{ total: n
   }
 }
 
+/** The licence behind a Creative Commons address, when it lets a site with ads use and crop the picture. */
+export function openLicence(address: unknown): string {
+  const m = /^https?:\/\/creativecommons\.org\/(?:licenses\/(by|by-sa)\/(\d\.\d)|publicdomain\/(zero)\/1\.0)(?:\/|$)/i.exec(String(address ?? "").trim());
+  return !m ? "" : m[3] ? "CC0" : `CC ${m[1].toUpperCase()} ${m[2]}`;
+}
+/** Pictures that a page's own description of them puts under an open licence. A licence for the text or the whole page does not count, since its photos may belong to an agency. */
+export function openImages(html: string, page: string): PageImage[] {
+  const out: PageImage[] = [], text = (v: any): string => (Array.isArray(v) ? text(v[0]) : typeof v === "object" && v ? text(v.name) : plain(decodeEntities(String(v ?? "")))).slice(0, 300);
+  for (const m of html.matchAll(/<script[^>]*application\/ld\+json[^>]*>([\s\S]*?)<\/script>/gi)) {
+    try {
+      const walk = (o: any) => {
+        if (!o || typeof o !== "object") return;
+        if ([o["@type"]].flat().some((t) => t === "ImageObject" || t === "Photograph")) {
+          const license = openLicence(o.license?.["@id"] ?? o.license?.url ?? o.license), at = o.contentUrl ?? o.url, by = text(o.creditText) || text(o.creator) || text(o.author);
+          if (license && typeof at === "string" && (by || license === "CC0")) { const url = new URL(at, page).href; if (/^https?:/.test(url) && !out.some((x) => x.url === url)) out.push({ url, alt: text(o.caption) || text(o.description) || text(o.name), license, by }); }
+        }
+        Object.values(o).forEach(walk);
+      };
+      walk(JSON.parse(m[1]));
+    } catch { /* Broken markup on the page: no licence can be read from it. */ }
+  }
+  return out.slice(0, 6);
+}
+
 /** Main text of an article page, or "" when it is marked as paid content. */
 export function extractArticle(html: string): { text: string; paywalled: boolean } {
   let body = "", paywalled = false;
@@ -70,7 +94,8 @@ export function extractArticle(html: string): { text: string; paywalled: boolean
   return { text: body.slice(0, 8000), paywalled };
 }
 
-export interface PageImage { url: string; alt: string }
+/** `license` and `by` are set when an outlet's page itself puts this one picture under an open licence. */
+export interface PageImage { url: string; alt: string; license?: string; by?: string }
 export interface Release { text: string; images: PageImage[]; published: number | null }
 
 const IST = 5.5 * 3600e3, MONTHS = "JAN FEB MAR APR MAY JUN JUL AUG SEP OCT NOV DEC".split(" ");
@@ -139,7 +164,7 @@ async function readItem(i: Row): Promise<number> {
       if (!text) status = "no text found";
     } else {
       const r = extractArticle(html);
-      text = r.text; status = r.paywalled ? "paid, skipped" : text ? "read" : "no text found";
+      text = r.text; if (!r.paywalled) images = openImages(html, i.url); status = r.paywalled ? "paid, skipped" : text ? "read" : "no text found";
     }
   } catch (e) { status = (e as Error).message.slice(0, 200); }
   await run("update items set title=?,body=?,page_status=?,images=?,summary=?,published_at=? where id=?", title, text, status, JSON.stringify(images), summary, published, i.id);

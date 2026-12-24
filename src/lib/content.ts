@@ -81,7 +81,7 @@ export async function saveArticle(id: number, i: ArticleInput, version: number, 
   // The address is fixed once an article has been public, so links keep working.
   const slug = old.published_at ? old.slug : (i.slug || a.title) ? await uniqueSlug(i.slug || a.title, id) : old.slug;
   const r = await run(`update articles set slug=?,title=?,dek=?,body=?,key_points=?,category=?,series_id=?,author_id=?,cover_id=?,tags=?,seo_title=?,seo_description=?,no_ads=?,featured=?,
-    version=version+1,updated_at=?${old.cover_id && !a.cover_id ? ",photo_after=8e15" : ""} where id=? and version=?`,
+    version=version+1,updated_at=?${old.cover_id && !a.cover_id ? ",photo_after=9e15" : ""} where id=? and version=?`,
     slug, a.title, a.dek, a.body, a.key_points, a.category, a.series_id, a.author_id, a.cover_id, a.tags, a.seo_title, a.seo_description, a.no_ads, a.featured, now(), id, version);
   if (!r.changes) return null;
   if (a.featured === 1 && old.status === "published") await onlyLead(id);

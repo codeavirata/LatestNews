@@ -143,7 +143,7 @@ export const Unit = ({ title, href, h1, more, children, className = "" }: { titl
 );
 
 export const Cover = ({ a, eager }: { a: Row; eager?: boolean }) =>
-  <div className="cover"><img src={`/media/${a.cover_id}`} alt={a.cover_alt} width={a.cover_w} height={a.cover_h} loading={eager ? "eager" : "lazy"} fetchPriority={eager ? "high" : undefined} /></div>;
+  <div className="cover"><img className={a.cover_h > a.cover_w ? "tall" : undefined} src={`/media/${a.cover_id}`} alt={a.cover_alt} width={a.cover_w} height={a.cover_h} loading={eager ? "eager" : "lazy"} fetchPriority={eager ? "high" : undefined} /></div>;
 /** What a photo shows and who took it. Creative Commons asks for a link to the licence as well. */
 export const Caption = ({ a }: { a: Row }) => {
   if (!a.cover_credit && !a.cover_alt) return null;
