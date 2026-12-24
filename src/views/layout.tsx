@@ -1,3 +1,4 @@
+import { Logo } from "./logo.tsx";
 import { assetVersion } from "#platform";
 import type { ReactNode } from "react";
 import { Button } from "@astryxdesign/core/Button";
@@ -25,7 +26,6 @@ export interface PageProps {
 }
 const adsReady = (s: Record<string, string>) => s.ads_enabled === "1" && /^ca-pub-\d{16}$/.test(s.ads_publisher);
 
-const Logo = ({ name }: { name: string }) => <a className="logo" href="/">{name}</a>;
 
 export const Page = async (p: PageProps) => {
   const s = await settings();
