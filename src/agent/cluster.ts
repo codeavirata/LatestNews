@@ -63,7 +63,7 @@ export async function clusterItems(windowMs: number): Promise<number> {
   }
   return touched.size;
 }
-/** Joins stories that Gemini finds to be one event. Returns how many went into another. */
+/** Joins stories that the AI finds to be one event. Returns how many went into another. */
 export async function mergeStories(model: string, cap: number, windowMs: number): Promise<number> {
   const rows = await all("select id,title,outlets,article_id from clusters c where split=0 and status in ('new','thin','drafted') and exists(select 1 from items i where i.cluster_id=c.id and i.published_at>?) order by updated_at desc limit 300", now() - windowMs);
   if (rows.length < 2) return 0;

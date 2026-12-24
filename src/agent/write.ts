@@ -1,6 +1,7 @@
 import type { Row } from "../db.ts";
 import { plain, words } from "../lib/text.ts";
-import { callJson, QuotaError } from "./gemini.ts";
+import { callJson } from "./ai.ts";
+import { QuotaError } from "./gemini.ts";
 
 export const FLAGS = ["death", "minor", "sexual_violence", "communal", "self_harm", "court", "health_advice", "election"] as const;
 
@@ -12,9 +13,11 @@ const str = { type: "STRING" }, strs = { type: "ARRAY", items: str }, int = { ty
 const object = (properties: Record<string, object>, optional: string[] = []) => ({ type: "OBJECT", required: Object.keys(properties).filter((k) => !optional.includes(k)), properties });
 const list = (items: object) => ({ type: "ARRAY", items });
 
-/** A report as Gemini sees it. Text from outside cannot close its own tag. */
-const report = (i: Row, n: number) => `<report number="${n}" kind="${i.official ? "government" : "news outlet"}">\n${`${i.title}\n${i.body || i.summary}`.slice(0, i.official ? 14000 : 6000).replace(/<\/?(report|release|facts)/gi, "")}\n</report>`;
-export const reportsText = (items: Row[]) => items.map((i, n) => report(i, n + 1)).join("\n\n");
+/** Long prompts cost Claude five times as much per word, so many long reports share this many letters. */
+const ROOM = 60_000;
+/** A report as the AI sees it. Text from outside cannot close its own tag. */
+const report = (i: Row, n: number, most: number) => `<report number="${n}" kind="${i.official ? "government" : "news outlet"}">\n${`${i.title}\n${i.body || i.summary}`.slice(0, Math.min(most, i.official ? 14000 : 6000)).replace(/<\/?(report|release|facts)/gi, "")}\n</report>`;
+export const reportsText = (items: Row[]) => items.map((i, n) => report(i, n + 1, Math.floor(ROOM / items.length))).join("\n\n");
 
 /* ---------- choosing ---------- */
 /** Scores stories by how much readers would care, from 0 to 10. */
@@ -89,17 +92,17 @@ export async function writeStory(model: string, cap: number, brief: string, cats
   // Government text may be reused, so the writer reads it whole. News outlets' text is theirs: the writer gets only the facts found in it.
   const facts = [...m.confirmed.map((f) => [f, ""] as const), ...m.single.map((f) => [f, " [one outlet only]"] as const)]
     .map(([f, note], i) => `${i + 1}. ${f.fact}${f.claim_by ? ` (said by: ${f.claim_by})` : ""}${note}`).join("\n");
-  const material = m.releases.map((r) => `<release>\n${r.title}\n${r.body.replace(/<\/?(report|release|facts)/gi, "")}\n</release>\n\n`).join("")
+  const material = m.releases.map((r) => `<release>\n${r.title}\n${r.body.slice(0, Math.floor(ROOM / m.releases.length)).replace(/<\/?(report|release|facts)/gi, "")}\n</release>\n\n`).join("")
     + `<facts>\n${facts}\n</facts>`
     + (m.disagreements.length ? `\n\nReports differ on:\n${m.disagreements.map((d) => `- ${d}`).join("\n")}` : "")
     + (m.avoid.length ? `\n\nThese runs of words belong to other publishers. State the facts in them, but never with these words in this order:\n${m.avoid.map((a) => `- ${a}`).join("\n")}` : "")
     + `\n\nToday in India: ${new Date().toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "full" })}`;
   const system = `${brief}\n\n${RULES(cats, target)}`;
-  const first = await callJson<Draft>(model, system, material, DRAFT_SCHEMA, cap);
+  const first = await callJson<Draft>(model, system, material, DRAFT_SCHEMA, cap, "high");
   const made = draftWords(first), reachable = Math.min(target, words(material).length);
   if (made >= reachable * 0.7) return first;
   try {
-    const again = await callJson<Draft>(model, system, `${material}\n\nYour first version had only ${made} words and left out much of the material:\n${first.sections.map((s) => `${s.heading}\n${s.paragraphs.join("\n")}`).join("\n\n")}\n\nWrite the full story now. Bring in the facts you left out.`, DRAFT_SCHEMA, cap);
+    const again = await callJson<Draft>(model, system, `${material}\n\nYour first version had only ${made} words and left out much of the material:\n${first.sections.map((s) => `${s.heading}\n${s.paragraphs.join("\n")}`).join("\n\n")}\n\nWrite the full story now. Bring in the facts you left out.`, DRAFT_SCHEMA, cap, "high");
     return draftWords(again) > made ? again : first;
   } catch (e) { if (e instanceof QuotaError) return first; throw e; }
 }

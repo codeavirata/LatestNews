@@ -7,6 +7,8 @@ import { createInvite, requireRole, ROLES, validEmail, type Role } from "../lib/
 import { emailReady, mailLayout, sendMail } from "../lib/email.ts";
 import { articleUrl, CLEARED, listPublished, removeArticle } from "../lib/content.ts";
 import { dayKey, escapeHtml, parseList } from "../lib/text.ts";
+import { aiName, aiSettings, CHOICES, hasAi, hasKey, inUse, usesClaude } from "../agent/ai.ts";
+import { spentToday, tryClaude } from "../agent/claude.ts";
 import { listModels, usedToday } from "../agent/gemini.ts";
 import { addSamples } from "../lib/samples.ts";
 import { fetchFeed } from "../agent/feeds.ts";
@@ -91,12 +93,12 @@ admin.post("/admin/sections/:slug", async (c) => {
 const AGENT_FIELDS: [string, string, number, number, string?][] = [
   ["agent_interval_min", "Minutes between runs", 15, 1440], ["agent_min_outlets", "Outlets needed when there is no government source", 2, 10, "Never below 2, so no draft rests on one outlet."],
   ["agent_drafts_per_run", "Most drafts in one run", 1, 20], ["agent_window_hours", "Use reports from the last hours", 6, 72, "Never longer than reports are kept."], ["agent_keep_hours", "Delete collected reports after hours", 6, 72, "Checked every five minutes. Articles and drafts stay, with the names and links of their sources."],
-  ["agent_daily_calls", "Writing calls a day", 1, 5000, "A story uses one, or two when the first version is too short. Set this to the writing model's daily limit in Google AI Studio."],
-  ["agent_daily_calls_facts", "Reading and checking calls a day", 1, 20000, "A story uses about three: reading, fact check and photo choice."], ["agent_words", "Words to aim for in a story", 300, 1800, "A story stays shorter when the sources say less."], ["agent_min_words", "Leave a story shorter than this many words", 0, 800, "It then never becomes a draft."],
+  ["agent_daily_calls", "Gemini writing calls a day", 1, 5000, "A story uses one, or two when the first version is too short. Set this to the writing model's daily limit in Google AI Studio."],
+  ["agent_daily_calls_facts", "Gemini reading and checking calls a day", 1, 20000, "A story uses about three: reading, fact check and photo choice."], ["agent_words", "Words to aim for in a story", 300, 1800, "A story stays shorter when the sources say less."], ["agent_min_words", "Leave a story shorter than this many words", 0, 800, "It then never becomes a draft."],
   ["similarity_run_words", "Block when this many words in a row match a source", 6, 15], ["similarity_overlap_pct", "Block when this % of phrases match one source", 5, 25],
 ];
 admin.get("/admin/agent", async (c) => {
-  const s = await settings(), feeds = await all("select f.*,(select count(*) from items i where i.feed_id=f.id) items from feeds f order by outlet");
+  const saved = await settings(), s = await aiSettings(), feeds = await all("select f.*,(select count(*) from items i where i.feed_id=f.id) items from feeds f order by outlet");
   const stories = await all("select c.*,exists(select 1 from items i join feeds f on f.id=i.feed_id where i.cluster_id=c.id and f.official=1) official from clusters c where (outlets>=2 or official) and updated_at>? order by status='new' desc, official desc, outlets desc, updated_at desc limit 40", now() - 2 * 864e5);
   const reports = stories.length ? await all(`select i.cluster_id,i.outlet,i.title,i.url from items i join feeds f on f.id=i.feed_id where i.cluster_id in (${stories.map(() => "?").join(",")}) order by f.official desc, i.published_at desc`, ...stories.map((x) => x.id)) : [];
   const held = (await one("select count(*) n, count(distinct cluster_id) g from items where page_status<>? and published_at>0", CLEARED))!;
@@ -104,15 +106,25 @@ admin.get("/admin/agent", async (c) => {
   const table = (list: Row[]) => <div className="scroll"><table><thead><tr><th>Outlet and feed</th><th>Last read</th><th className="n">Stories kept</th><th></th></tr></thead><tbody>{list.map((f) => <tr key={f.id}>
         <td><b lang="hi">{f.outlet}</b>{f.official ? <span className="chip">Government</span> : null}<br /><span className="soft url">{f.url}</span>{f.last_error && <span className="bad">{f.last_error}</span>}</td><td data-l="Last read">{when(f.last_ok_at)}</td><td className="n" data-l="Stories kept">{f.items}</td>
         <td><form className="inline" method="post" action={`/admin/agent/feed/${f.id}`}><button className="quiet" name="do" value="test">Read now</button><button className="quiet" name="do" value="toggle">{f.enabled ? "Pause" : "Resume"}</button>{!f.official && <button className="quiet" name="do" value="pages">{f.read_pages ? "Feed only" : "Read full pages"}</button>}<button className="quiet" name="do" value="official">{f.official ? "Not government" : "Mark as government"}</button><button className="quiet danger" name="do" value="delete">Remove</button></form></td></tr>)}</tbody></table></div>;
-  const used = [s.agent_model_facts, s.agent_model_write];
+  const used = [s.agent_model_facts, s.agent_model_write], claude = usesClaude(s), ai = inUse(s), chosen = CHOICES.find((x) => x.id === s.agent_ai) ?? ai;
   return page(c, <Desk title="News agent" path="/admin/agent" user={me(c)} {...notes(c)} actions={<form method="post" action="/admin/agent/run"><button disabled={agentRunning()}>{agentRunning() ? "Running" : "Run now"}</button></form>}>
-      {!config.geminiKey && <p className="msg">No Gemini key on the server yet. The agent can collect and group stories, but it cannot write drafts. Set GEMINI_API_KEY and restart.</p>}
-      <p>{s.agent_enabled === "1" ? `Runs every ${s.agent_interval_min} minutes.` : "Not running on a schedule."} Gemini calls today: {await usedToday(used[0])} of {s.agent_daily_calls_facts} for reading and checking, {await usedToday(used[1])} of {s.agent_daily_calls} for writing. Drafts {s.autopublish === "1" ? "can go out without an editor" : "wait for an editor"}: <a href="/admin/autopublish">auto-publish controls</a>.</p>
+      <form className="card" id="model" method="post" action="/admin/agent/ai">
+        <h2>AI model</h2>
+        <p>{!hasAi() ? "No AI has a key yet. Stories are collected and grouped, but nothing can be written." : chosen !== ai ? `You chose ${chosen.name}. It has no key yet, so ${ai.name} does the work until you add one.` : `${ai.name} reads the reports and writes the articles.`}</p>
+        <fieldset><legend>Which AI should write?</legend>{CHOICES.map((x) => <label key={x.id} className="toggle"><input type="radio" name="agent_ai" value={x.id} defaultChecked={x.id === chosen.id} /><span><b>{x.name}</b> <span className="chip">{x.paid ? "Paid" : "Free"}</span> <span className={hasKey(x.id) ? "good" : "bad"}>{hasKey(x.id) ? "Key is set up" : "Needs a key"}</span><span className="soft">{x.about}</span></span></label>)}</fieldset>
+        <Field label="Most to spend on Claude in a day, in US cents" name="agent_claude_cents" type="number" min={1} max={5000} value={s.agent_claude_cents} hint={`Writing stops for the day at this amount. Spent today: about ${(100 * (await spentToday())).toFixed(1)} cents.`} required />
+        <div className="acts"><button>Save</button> <button className="quiet" formAction="/admin/agent/models" formNoValidate>Test the AI in use</button></div>
+        {(["claude", "gemini"] as const).filter((k) => !hasKey(k)).map((k) => <details key={k}><summary>{`How to add the ${k === "claude" ? "Claude" : "Gemini"} key`}</summary><ol>
+          <li>{k === "claude" ? <>Make a key in the <a href="https://platform.claude.com/settings/keys" target="_blank" rel="noopener noreferrer">Claude Console</a>, and buy credit under Billing. The smallest amount is $5.</> : <>Make a free key in <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">Google AI Studio</a>.</>}</li>
+          <li>In the Cloudflare dashboard, open Workers &amp; Pages, then latestnews, then Settings, then Variables and Secrets.</li>
+          <li>Press Add, choose the type Secret, enter the name <b>{k === "claude" ? "ANTHROPIC_API_KEY" : "GEMINI_API_KEY"}</b>, paste the key as the value, and press Deploy.</li></ol></details>)}
+      </form>
+      <p>{s.agent_enabled === "1" ? `Runs every ${s.agent_interval_min} minutes.` : "Not running on a schedule."} {claude ? "" : `Gemini calls today: ${await usedToday(used[0])} of ${s.agent_daily_calls_facts} for reading and checking, ${await usedToday(used[1])} of ${s.agent_daily_calls} for writing.`} Drafts {s.autopublish === "1" ? "can go out without an editor" : "wait for an editor"}: <a href="/admin/autopublish">auto-publish controls</a>.</p>
       <nav className="tabs jump" aria-label="On this page"><a href="#stories">Stories</a><a href="#sources">Sources</a><a href="#settings">Settings</a><a href="#runs">Recent runs</a></nav>
       <h2 id="stories">Stories</h2><p className="soft">Government releases, and events that several outlets reported. Reports of the same event stand under one headline. Collected now: {num(held.n)} reports in {num(held.g)} stories. Each is deleted {s.agent_keep_hours} hours after it was collected.</p>
       {stories.length ? <div className="scroll"><table><thead><tr><th>Story</th><th className="n">Sources</th><th>State</th><th></th></tr></thead><tbody>{stories.map((x) => <tr>
         <td lang="hi">{x.title}{x.note && <span className="soft" lang="en"> {x.note}</span>}<details><summary lang="en">Reports</summary><ul className="plain">{reports.filter((r) => r.cluster_id === x.id).map((r) => <li key={r.url}><a href={r.url} target="_blank" rel="noopener noreferrer"><b>{r.outlet}</b> {r.title}</a></li>)}</ul></details></td><td className="n" data-l="Sources">{x.outlets}{x.official ? <span className="chip">Government</span> : null}</td><td>{({ new: "Waiting", drafted: "Drafted", thin: "Left", dismissed: "Dismissed" } as any)[x.status]}</td>
-        <td>{x.article_id ? <a href={`/workspace/edit/${x.article_id}`}>Open draft</a> : x.status !== "dismissed" && <form className="inline" method="post" action={`/admin/agent/story/${x.id}`}><button className="quiet" name="do" value="draft" disabled={!config.geminiKey}>Draft</button><button className="quiet" name="do" value="dismiss">Dismiss</button></form>}</td></tr>)}</tbody></table></div> : <p>No shared stories yet. Press Run now to read the feeds.</p>}
+        <td>{x.article_id ? <a href={`/workspace/edit/${x.article_id}`}>Open draft</a> : x.status !== "dismissed" && <form className="inline" method="post" action={`/admin/agent/story/${x.id}`}><button className="quiet" name="do" value="draft" disabled={!hasAi()}>Draft</button><button className="quiet" name="do" value="dismiss">Dismiss</button></form>}</td></tr>)}</tbody></table></div> : <p>No shared stories yet. Press Run now to read the feeds.</p>}
       <h2 id="sources">Sources</h2>
       <p className="soft">The agent reads RSS feeds and obeys each site's robots.txt. Pages marked as paid are always skipped. It reads full pages so it can find every fact, and never copies an outlet's sentences or photos. Some outlets' terms do not allow this, so check them and choose Feed only where needed. Mark a source as government only if its site lets anyone reuse its text and photos: the agent trusts what it says without a second source.</p>
       {table(feeds.filter((f) => !isPib(f.url)))}
@@ -121,14 +133,14 @@ admin.get("/admin/agent", async (c) => {
       <h2 id="settings">Settings</h2>
       <form className="card" method="post" action="/admin/agent/settings">
         <Toggle label="Run on a schedule" name="agent_enabled" on={s.agent_enabled === "1"} hint="Drafts go to Review. Nothing is published by this switch." />
-        <Area label="Editor's brief" name="agent_brief" value={s.agent_brief || EDITOR_BRIEF} rows={18} description="What Gemini is told about its job as editor of the site. Change it freely, in English or Hindi. Rules on accuracy, attribution and copying are added after it and cannot be removed here. Empty it to get the original back." />
+        <Area label="Editor's brief" name="agent_brief" value={s.agent_brief || EDITOR_BRIEF} rows={18} description="What the AI is told about its job as editor of the site. Change it freely, in English or Hindi. Rules on accuracy, attribution and copying are added after it and cannot be removed here. Empty it to get the original back." />
         <Pick label="Stories to write about" name="agent_sources" value={s.agent_sources} options={SOURCES.map(([k, l]) => [k, l])} />
         <Toggle label="Use details that only one outlet reported" name="agent_use_single" on={s.agent_use_single === "1"} hint="They make stories fuller. The article says that a media report claims them." />
         <Toggle label="Use photos from government releases" name="photo_release" on={s.photo_release === "1"} hint="The Press Information Bureau allows this when the source is named, so each photo carries a credit and a link." />
         <Toggle label="Use government file photos from Wikimedia Commons" name="photo_commons" on={s.photo_commons === "1"} hint="Only photos under the Government Open Data License of India, labelled as file photos. Never used for crime, court or death stories." />
-        <div className="cols">{AGENT_FIELDS.map(([k, l, min, max, hint]) => <Field label={l} name={k} type="number" min={min} max={max} value={s[k]} hint={hint} required />)}
-          <Field label="Model that finds facts" name="agent_model_facts" value={s.agent_model_facts} required /><Field label="Model that writes" name="agent_model_write" value={s.agent_model_write} required /></div>
-        <div className="acts"><button>Save agent settings</button> <button className="quiet" formAction="/admin/agent/models" formNoValidate>Test the Gemini key</button></div>
+        <div className="cols">{AGENT_FIELDS.map(([k, l, min, max, hint]) => <Field label={l} name={k} type="number" min={min} max={max} value={saved[k]} hint={hint} required />)}
+          <Field label="Gemini model that finds facts" name="agent_model_facts" value={saved.agent_model_facts} required /><Field label="Gemini model that writes" name="agent_model_write" value={saved.agent_model_write} required /></div>
+        <div className="acts"><button>Save agent settings</button></div>
       </form>
       <h2 id="runs">Recent runs</h2>
       {runs.length ? runs.map((r) => <details><summary>{when(r.started_at)}: {r.finished_at ? `${r.fetched} feeds read, ${r.new_items} new reports, ${r.drafted} drafts${r.published ? `, ${r.published} published` : ""}` : "running or interrupted"}</summary><pre lang="hi">{r.log || "No problems."}</pre></details>) : <p>The agent has not run yet.</p>}
@@ -136,10 +148,21 @@ admin.get("/admin/agent", async (c) => {
   );
 });
 admin.post("/admin/agent/run", async (c) => { if (agentRunning()) return go(c, "/admin/agent", "", "The agent is already running."); await startAgent("manual"); await audit(me(c).id, "agent.run"); return go(c, "/admin/agent", "The agent has started. Reload in a minute to see the result."); });
+admin.post("/admin/agent/ai", async (c) => {
+  const b = await body(c), before = await settings(), id = b.get("agent_ai"), choice = CHOICES.find((x) => x.id === id), cents = Number(b.get("agent_claude_cents"));
+  if (!choice) return go(c, "/admin/agent", "", "Choose an AI model.");
+  if (!Number.isInteger(cents) || cents < 1 || cents > 5000) return go(c, "/admin/agent", "", "The daily limit must be between 1 and 5000 cents.");
+  const changed = [before.agent_ai !== id && `agent_ai: ${before.agent_ai} → ${id}`, before.agent_claude_cents !== String(cents) && `agent_claude_cents: ${before.agent_claude_cents} → ${cents}`].filter(Boolean);
+  await setSetting("agent_ai", id); await setSetting("agent_claude_cents", String(cents));
+  if (changed.length) await audit(me(c).id, "settings.agent", "", changed.join("; "));
+  return go(c, "/admin/agent", hasKey(id) ? `Saved. ${choice.name} now does the work.` : `Saved. ${choice.name} starts once its key is added.`);
+});
 admin.post("/admin/agent/models", async (c) => {
   try {
-    const s = await settings(), list = await listModels(), missing = [s.agent_model_facts, s.agent_model_write].filter((m) => !list.includes(m));
-    return missing.length ? go(c, "/admin/agent", "", `The key works, but it has no model named ${missing.join(" or ")}. Available: ${list.filter((m) => /flash/.test(m)).slice(0, 12).join(", ")}`) : go(c, "/admin/agent", "The key works and both models are available.");
+    const s = await aiSettings(), { name } = inUse(s);
+    if (usesClaude(s)) { await tryClaude(s.agent_model_write); return go(c, "/admin/agent", `The key works, and ${name} answers.`); }
+    const list = await listModels(), missing = [s.agent_model_facts, s.agent_model_write].filter((m) => !list.includes(m));
+    return missing.length ? go(c, "/admin/agent", "", `The key works, but it has no model named ${missing.join(" or ")}. Available: ${list.filter((m) => /flash/.test(m)).slice(0, 12).join(", ")}`) : go(c, "/admin/agent", `The key works, and ${name} is available.`);
   } catch (e) { return go(c, "/admin/agent", "", (e as Error).message); }
 });
 admin.post("/admin/agent/settings", async (c) => {
@@ -182,7 +205,7 @@ admin.post("/admin/agent/story/:id", async (c) => {
   if (agentRunning()) return go(c, "/admin/agent", "", "Wait until the current run ends.");
   const u = me(c).id;
   later(() => draftCluster(id, u), (why) => run("update clusters set note=? where id=?", why.slice(0, 300), id));
-  return go(c, "/admin/agent", "Gemini is writing the story. Reload in a few minutes: the draft, or the reason there is none, appears beside it.");
+  return go(c, "/admin/agent", `${aiName(await settings())} is writing the story. Reload in a few minutes: the draft, or the reason there is none, appears beside it.`);
 });
 
 /* ---------- users ---------- */

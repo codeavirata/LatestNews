@@ -18,6 +18,7 @@
     "cf:deploy": "wrangler deploy"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.25.0",
     "@astryxdesign/core": "^0.7.33",
     "@astryxdesign/theme-neutral": "^0.7.33",
     "@hono/node-server": "^2.1.13",
