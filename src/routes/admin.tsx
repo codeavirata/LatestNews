@@ -139,6 +139,7 @@ admin.get("/admin/agent", async (c) => {
         <Toggle label="Use details that only one outlet reported" name="agent_use_single" on={s.agent_use_single === "1"} hint="They make stories fuller. The article says that a media report claims them." />
         <Toggle label="Use photos from government releases" name="photo_release" on={s.photo_release === "1"} hint="The Press Information Bureau allows this when the source is named, so each photo carries a credit and a link." />
         <Toggle label="Use government file photos from Wikimedia Commons" name="photo_commons" on={s.photo_commons === "1"} hint="Only photos under the Government Open Data License of India, labelled as file photos. Never used for crime, court or death stories." />
+        <Toggle label="Use a general photo of the same subject when there is no other" name="photo_subject" on={s.photo_subject === "1"} hint="A bus for a story about a bus accident. Free photos from Google's Open Images and Wikimedia Commons, marked for readers as representative (प्रतीकात्मक तस्वीर). Published stories without a photo get one too. No photo is used on two articles, and a story stays without one if nothing fits." />
         <div className="cols">{AGENT_FIELDS.map(([k, l, min, max, hint]) => <Field label={l} name={k} type="number" min={min} max={max} value={saved[k]} hint={hint} required />)}
           <Field label="Gemini model that finds facts" name="agent_model_facts" value={saved.agent_model_facts} required /><Field label="Gemini model that writes" name="agent_model_write" value={saved.agent_model_write} required /></div>
         <div className="acts"><button>Save agent settings</button></div>
@@ -178,7 +179,7 @@ admin.post("/admin/agent/settings", async (c) => {
     await put(k, String(v));
   }
   for (const k of ["agent_model_facts", "agent_model_write"]) { if (!/^[\w.-]{3,80}$/.test(b.get(k))) return go(c, "/admin/agent", "", "Enter a valid model name."); await put(k, b.get(k)); }
-  for (const k of ["agent_enabled", "agent_use_single", "photo_release", "photo_commons"]) await put(k, b.has(k) ? "1" : "0");
+  for (const k of ["agent_enabled", "agent_use_single", "photo_release", "photo_commons", "photo_subject"]) await put(k, b.has(k) ? "1" : "0");
   if (SOURCES.some(([k]) => k === b.get("agent_sources"))) await put("agent_sources", b.get("agent_sources"));
   const brief = b.get("agent_brief", 8000).replace(/\r\n/g, "\n") || EDITOR_BRIEF;
   if (before.agent_brief !== brief) { await setSetting("agent_brief", brief); changed.push("agent_brief changed"); }
@@ -331,7 +332,6 @@ admin.get("/admin/settings", async (c) => {
   return page(c, <Desk title="Settings" path="/admin/settings" user={me(c)} {...notes(c)}>
       <form className="card" method="post" action="/admin/settings"><div className="cols">{SITE.map(([k, l, h]) => <Field label={l} name={k} value={s[k]} hint={h} lang="hi" />)}</div>
         <Toggle label="Keep the site out of search engines" name="noindex" on={s.noindex === "1"} hint="On until launch. Turn it off once the sample articles are gone and real ones are up." />
-        <Toggle label="Show a section photo when a story has none" name="stock_photos" on={s.stock_photos === "1"} hint="Readers see it marked as a symbolic picture. Search engines and shared links do not use it." />
         <Toggle label="Show source outlets under AI-assisted articles" name="show_sources" on={s.show_sources === "1"} hint="Off by default. Google's spam policy lists republishing other sites' content without adding value or citing the source as scraping, so turning this on is safer for search." />
         <Toggle label="Label AI-assisted articles" name="show_ai_label" on={s.show_ai_label === "1"} hint="When off, nothing on the public site says that AI helped with a story." />
         <button>Save settings</button></form>
@@ -344,7 +344,7 @@ admin.post("/admin/settings", async (c) => {
   const b = await body(c), old = { ...(await settings()) }, ch: string[] = [];
   if (!b.get("site_name")) return go(c, "/admin/settings", "", "The site needs a name.");
   for (const k of ["contact_email", "grievance_email"]) if (b.get(k) && !validEmail(b.get(k))) return go(c, "/admin/settings", "", "Check the email addresses.");
-  for (const k of [...SITE.map((x) => x[0]), "noindex", "stock_photos", "show_sources", "show_ai_label"]) { const v = k in DEFAULTS && ["noindex", "stock_photos", "show_sources", "show_ai_label"].includes(k) ? (b.has(k) ? "1" : "0") : b.get(k, 400); if (old[k] !== v) { await setSetting(k, v); ch.push(k); } }
+  for (const k of [...SITE.map((x) => x[0]), "noindex", "show_sources", "show_ai_label"]) { const v = k in DEFAULTS && ["noindex", "show_sources", "show_ai_label"].includes(k) ? (b.has(k) ? "1" : "0") : b.get(k, 400); if (old[k] !== v) { await setSetting(k, v); ch.push(k); } }
   if (ch.length) await audit(me(c).id, "settings.site", "", ch.join(", ")); return go(c, "/admin/settings", "Settings saved.");
 });
 admin.post("/admin/samples/add", async (c) => { const n = await addSamples(); await audit(me(c).id, "article.add_samples", "", String(n)); return go(c, "/admin/settings", `${n} sample articles added.`); });

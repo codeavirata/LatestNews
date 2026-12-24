@@ -8,7 +8,7 @@ export const FLAGS = ["death", "minor", "sexual_violence", "communal", "self_har
 
 export interface Fact { fact: string; reports: number[]; claim_by?: string }
 export interface Facts { names: string[]; other_event: number[]; facts: Fact[]; disagreements: string[]; flags: string[] }
-export interface Draft { headline: string; headline_angle?: string; dek: string; slug: string; key_points: string[]; sections: { heading: string; paragraphs: string[] }[]; seo_title: string; seo_description: string; category: string; tags: string[]; photo_search: string }
+export interface Draft { headline: string; headline_angle?: string; dek: string; slug: string; key_points: string[]; sections: { heading: string; paragraphs: string[] }[]; seo_title: string; seo_description: string; category: string; tags: string[] }
 
 const str = { type: "STRING" }, strs = { type: "ARRAY", items: str }, int = { type: "INTEGER" };
 const object = (properties: Record<string, object>, optional: string[] = []) => ({ type: "OBJECT", required: Object.keys(properties).filter((k) => !optional.includes(k)), properties });
@@ -88,9 +88,8 @@ Fields
 - dek: the subheadline, one crisp sentence with the key number or the effect on people. Never a remark about the reports or their figures.
 - slug: 4 to 7 lowercase English words joined by hyphens. key_points: the key numbers and dates, 3 to 5 short statements of facts, rules and deadlines. The site shows them as a list of their own, so do not write such a list in the sections.
 - seo_title: the headline for search. Under 65 characters, with the words a reader would search for. seo_description: 120 to 155 characters.
-- category: one of ${cats}. tags: 3 to 6 names or subjects in Hindi.
-- photo_search: in English, the full name of the one person, place, building, ship, satellite or institution in the story whose photo would suit it best. Only the name, 1 to 5 words. Empty if nothing fits.`;
-const DRAFT_SCHEMA = object({ headline: str, headline_angle: str, dek: str, slug: str, key_points: strs, sections: list(object({ heading: str, paragraphs: strs })), seo_title: str, seo_description: str, category: str, tags: strs, photo_search: str });
+- category: one of ${cats}. tags: 3 to 6 names or subjects in Hindi.`;
+const DRAFT_SCHEMA = object({ headline: str, headline_angle: str, dek: str, slug: str, key_points: strs, sections: list(object({ heading: str, paragraphs: strs })), seo_title: str, seo_description: str, category: str, tags: strs });
 
 export const draftWords = (d: Draft) => words(d.sections.flatMap((s) => s.paragraphs).join(" ")).length;
 

@@ -381,7 +381,9 @@ workspace.get("/workspace/find.json", async (c) => {
 });
 
 /* ---------- media ---------- */
-workspace.get("/workspace/media.json", async (c) => c.json(await all("select id,alt,credit,width,height from media order by id desc limit 60")));
+workspace.get("/workspace/media.json", async (c) =>
+  // A photo belongs to one article, so those of other articles are not offered.
+  c.json(await all(`select id,alt,credit,width,height from media m where not exists(select 1 from articles a where a.id<>? and (a.cover_id=m.id or instr(a.body,'/media/'||m.id||'"')>0)) order by id desc limit 60`, Number(c.req.query("for")) || 0)));
 workspace.post("/workspace/media", async (c) => {
   const u = c.get("user")!, b = await c.req.parseBody(), f = b.file;
   if (!(f instanceof File) || f.size > 4e6) return c.json({ error: "Choose an image under 4 MB." }, 400);
