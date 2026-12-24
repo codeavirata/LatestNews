@@ -74,6 +74,7 @@ main { min-width: 0; min-height: 60vh; }
 .pic { display: block; }
 .cover { overflow: hidden; aspect-ratio: 16 / 9; border-radius: 3px; background: var(--color-background-muted); }
 .cover img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.cover img.tall { object-position: center 12%; }
 .dek { margin: 0; color: var(--color-text-secondary); }
 .card .dek { margin-top: 4px; font-size: 1.12rem; line-height: 1.5; }
 .meta { display: flex; align-items: center; gap: 12px; min-height: 28px; margin-top: 6px; color: var(--color-text-secondary); font-size: 1.02rem; line-height: 1.4; }

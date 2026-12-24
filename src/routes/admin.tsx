@@ -14,6 +14,7 @@ import { addSamples } from "../lib/samples.ts";
 import { fetchFeed } from "../agent/feeds.ts";
 import { isPib } from "../agent/pib.ts";
 import { EDITOR_BRIEF } from "../agent/brief.ts";
+import { APP, checkOpenverse, connectOpenverse, disconnectOpenverse, openverseState } from "../agent/openverse.ts";
 import { agentNow, agentRunning, draftCluster, later, SOURCES, startAgent, stopAgent, windowOf } from "../agent/run.ts";
 import { Desk, Field, Toggle, when } from "../views/admin-layout.tsx";
 import { ReadsChart, readsPerDay } from "../views/chart.tsx";
@@ -106,7 +107,7 @@ admin.get("/admin/agent", async (c) => {
   const table = (list: Row[]) => <div className="scroll"><table><thead><tr><th>Outlet and feed</th><th>Last read</th><th className="n">Stories kept</th><th></th></tr></thead><tbody>{list.map((f) => <tr key={f.id}>
         <td><b lang="hi">{f.outlet}</b>{f.official ? <span className="chip">Government</span> : null}<br /><span className="soft url">{f.url}</span>{f.last_error && <span className="bad">{f.last_error}</span>}</td><td data-l="Last read">{when(f.last_ok_at)}</td><td className="n" data-l="Stories kept">{f.items}</td>
         <td><form className="inline" method="post" action={`/admin/agent/feed/${f.id}`}><button className="quiet" name="do" value="test">Read now</button><button className="quiet" name="do" value="toggle">{f.enabled ? "Pause" : "Resume"}</button>{!f.official && <button className="quiet" name="do" value="pages">{f.read_pages ? "Feed only" : "Read full pages"}</button>}<button className="quiet" name="do" value="official">{f.official ? "Not government" : "Mark as government"}</button><button className="quiet danger" name="do" value="delete">Remove</button></form></td></tr>)}</tbody></table></div>;
-  const doing = agentNow(), used = [s.agent_model_facts, s.agent_model_write], claude = usesClaude(s), ai = inUse(s), chosen = CHOICES.find((x) => x.id === s.agent_ai) ?? ai;
+  const wider = openverseState(saved), doing = agentNow(), used = [s.agent_model_facts, s.agent_model_write], claude = usesClaude(s), ai = inUse(s), chosen = CHOICES.find((x) => x.id === s.agent_ai) ?? ai;
   return page(c, <Desk title="News agent" path="/admin/agent" user={me(c)} {...notes(c)} actions={<form method="post" action={doing ? "/admin/agent/stop" : "/admin/agent/run"}><button className={doing ? "danger" : undefined}>{doing ? "Stop the run" : "Run now"}</button></form>}>
       {doing && <div className="card" role="status"><h2>The agent is working</h2><p lang="hi">{doing.doing}</p><p className="soft">Started {Math.max(1, Math.round((now() - doing.since) / 60e3))} min ago{doing.left ? `, ${doing.left} more ${doing.left === 1 ? "story" : "stories"} after this one` : ""}. A story takes 2 to 4 minutes. You can ask for a story of your own meanwhile: it is written next. <a href="/admin/agent">Reload to see where it is</a></p></div>}
       <form className="card" id="model" method="post" action="/admin/agent/ai">
@@ -138,11 +139,20 @@ admin.get("/admin/agent", async (c) => {
         <Pick label="Stories to write about" name="agent_sources" value={s.agent_sources} options={SOURCES.map(([k, l]) => [k, l])} />
         <Toggle label="Use details that only one outlet reported" name="agent_use_single" on={s.agent_use_single === "1"} hint="They make stories fuller. The article says that a media report claims them." />
         <Toggle label="Use photos from government releases" name="photo_release" on={s.photo_release === "1"} hint="The Press Information Bureau allows this when the source is named, so each photo carries a credit and a link." />
-        <Toggle label="Use file photos of the person or place from Wikimedia Commons" name="photo_commons" on={s.photo_commons === "1"} hint="Only photos whose licence allows it, such as government ones and Creative Commons, labelled as file photos. Never used for crime, court or death stories." />
-        <Toggle label="Use a general photo of the same subject when there is no other" name="photo_subject" on={s.photo_subject === "1"} hint="A bus for a story about a bus accident. Free photos from Google's Open Images and Wikimedia Commons, marked for readers as representative (प्रतीकात्मक तस्वीर). Published stories without a photo get one too. No photo is used on two articles, and a story stays without one if nothing fits." />
+        <Toggle label="Use a news site's own photo when its page allows it" name="photo_source" on={s.photo_source === "1"} hint="Only when the page itself puts that photo under a Creative Commons licence that allows use on a site with ads. Most news sites do not, and their photos are left alone." />
+        <Toggle label="Use file photos of the person or place" name="photo_commons" on={s.photo_commons === "1"} hint="From Wikipedia and Wikimedia Commons, and from Openverse once it is connected. Only photos whose licence allows it, such as government ones and Creative Commons, labelled as file photos. Never used for crime, court or death stories." />
+        <Toggle label="Use a general photo of the same subject when there is no other" name="photo_subject" on={s.photo_subject === "1"} hint="A bus for a story about a bus accident. Free photos from Openverse, Google's Open Images and Wikimedia Commons, marked for readers as representative (प्रतीकात्मक तस्वीर). Published stories without a photo get one too. No photo is used on two articles, and a story stays without one if nothing fits." />
         <div className="cols">{AGENT_FIELDS.map(([k, l, min, max, hint]) => <Field label={l} name={k} type="number" min={min} max={max} value={saved[k]} hint={hint} required />)}
           <Field label="Gemini model that finds facts" name="agent_model_facts" value={saved.agent_model_facts} required /><Field label="Gemini model that writes" name="agent_model_write" value={saved.agent_model_write} required /></div>
         <div className="acts"><button>Save agent settings</button></div>
+      </form>
+      <form className="card" id="photos" method="post" action="/admin/agent/openverse">
+        <h2>More free photos</h2>
+        {wider === "on" ? <><p><span className="good">Openverse is connected.</span> The photo search now covers hundreds of millions of openly licensed photos, most of them from Flickr.</p><div className="acts"><button className="quiet" name="do" value="check">Test the connection</button> <button className="quiet danger" name="do" value="off">Disconnect</button></div></>
+          : wider === "waiting" ? <><p>Openverse has sent you an email. Open the link in it, then press the button.</p><div className="acts"><button name="do" value="check">I opened the link</button> <button className="quiet" name="do" value="off">Start again</button></div></>
+          : <><p>Openverse is a free search, run by WordPress, over hundreds of millions of photos that may be reused, most of them from Flickr. It needs an email address to give the site a key.</p>
+            <Field label="Your email address" name="email" type="email" required hint={`Openverse gets this address, the name "${APP.name}" with a number, and this description: "${APP.description}"`} />
+            <div className="acts"><button name="do" value="connect">Connect Openverse</button></div></>}
       </form>
       <h2 id="runs">Recent runs</h2>
       {runs.length ? runs.map((r) => <details><summary>{when(r.started_at)}: {r.finished_at ? `${r.fetched} feeds read, ${r.new_items} new reports, ${r.drafted} drafts${r.published ? `, ${r.published} published` : ""}` : r.id === doing?.id ? "running now" : "cut off"}</summary><pre lang="hi">{r.log || "No problems."}</pre></details>) : <p>The agent has not run yet.</p>}
@@ -171,6 +181,15 @@ admin.post("/admin/agent/models", async (c) => {
     return missing.length ? go(c, "/admin/agent", "", `The key works, but it has no model named ${missing.join(" or ")}. Available: ${list.filter((m) => /flash/.test(m)).slice(0, 12).join(", ")}`) : go(c, "/admin/agent", `The key works, and ${name} is available.`);
   } catch (e) { return go(c, "/admin/agent", "", (e as Error).message); }
 });
+admin.post("/admin/agent/openverse", async (c) => {
+  const b = await body(c), act = b.get("do"), at = "/admin/agent";
+  try {
+    if (act === "off") { await disconnectOpenverse(); await audit(me(c).id, "openverse.off"); return go(c, at, "Openverse is disconnected."); }
+    if (act === "check") return (await checkOpenverse()) ? go(c, at, "Openverse works. Stories without a photo are searched again.") : go(c, at, "", "Openverse is still waiting for you to open the link in its email.");
+    const email = b.get("email", 200); if (!/^\S+@\S+\.\S+$/.test(email)) return go(c, at, "", "Enter an email address.");
+    await connectOpenverse(email); await audit(me(c).id, "openverse.connect"); return go(c, at, "Openverse has sent you an email. Open the link in it, then press the button here.");
+  } catch (e) { return go(c, at, "", `Openverse did not work: ${(e as Error).message}. Try again later.`); }
+});
 admin.post("/admin/agent/settings", async (c) => {
   const b = await body(c), before = { ...(await settings()) }, changed: string[] = [];
   const put = async (k: string, v: string) => { if (before[k] !== v) { await setSetting(k, v); changed.push(`${k}: ${before[k]} → ${v}`); } };
@@ -179,7 +198,7 @@ admin.post("/admin/agent/settings", async (c) => {
     await put(k, String(v));
   }
   for (const k of ["agent_model_facts", "agent_model_write"]) { if (!/^[\w.-]{3,80}$/.test(b.get(k))) return go(c, "/admin/agent", "", "Enter a valid model name."); await put(k, b.get(k)); }
-  for (const k of ["agent_enabled", "agent_use_single", "photo_release", "photo_commons", "photo_subject"]) await put(k, b.has(k) ? "1" : "0");
+  for (const k of ["agent_enabled", "agent_use_single", "photo_release", "photo_source", "photo_commons", "photo_subject"]) await put(k, b.has(k) ? "1" : "0");
   if (SOURCES.some(([k]) => k === b.get("agent_sources"))) await put("agent_sources", b.get("agent_sources"));
   const brief = b.get("agent_brief", 8000).replace(/\r\n/g, "\n") || EDITOR_BRIEF;
   if (before.agent_brief !== brief) { await setSetting("agent_brief", brief); changed.push("agent_brief changed"); }

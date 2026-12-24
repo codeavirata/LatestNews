@@ -164,7 +164,7 @@ test("a release is cut out of its page", () => {
 test("only openly licensed photos are taken from Wikimedia Commons", async () => {
   const real = globalThis.fetch, file = (n: number, license: string, width = 2000) => ({ index: n, title: `File:Dam ${n}.jpg`, imageinfo: [{ url: `https://u/${n}.jpg`, thumburl: `https://u/${n}-1280.jpg`, descriptionurl: `https://c/${n}`, mime: "image/jpeg", width, height: width / 1.5, extmetadata: { LicenseShortName: { value: license }, Artist: { value: "<a>Ministry of Jal Shakti</a>" } } }] });
   globalThis.fetch = (async () => new Response(JSON.stringify({ query: { pages: { a: file(2, "GODL-India"), b: file(1, "CC BY-NC-SA 4.0"), c: file(3, "GODL-India", 300) } } }))) as typeof fetch;
-  try { const r = await searchCommons("Polavaram Dam"); assert.equal(r.length, 1); assert.deepEqual([r[0].url, r[0].source, r[0].credit], ["https://u/2-1280.jpg", "https://c/2", "फ़ाइल फ़ोटो: Ministry of Jal Shakti, GODL-India, Wikimedia Commons"]); } finally { globalThis.fetch = real; }
+  try { const r = await searchCommons(["Polavaram Dam"]); assert.equal(r.length, 1); assert.deepEqual([r[0].url, r[0].source, r[0].credit], ["https://u/2-1280.jpg", "https://c/2", "फ़ाइल फ़ोटो: Ministry of Jal Shakti, GODL-India, Wikimedia Commons"]); } finally { globalThis.fetch = real; }
 });
 test("words an outlet took from a release are not the outlet's own", () => {
   assert.equal(withoutShared("एक दो तीन चार पांच छह सात", ["शून्य दो तीन चार पांच छह"]), "एक zzshared zzshared zzshared zzshared zzshared सात");
@@ -217,4 +217,27 @@ test("a story asked for twice is written once", async () => {
   let n = 0; const job = async () => { n++; await new Promise((r) => setTimeout(r, 20)); return { id: 1 }; };
   assert.equal(later("story:1", job, async () => {}), true); assert.equal(later("story:1", job, async () => {}), false); assert.equal(later("story:2", job, async () => {}), true);
   await new Promise((r) => setTimeout(r, 60)); assert.equal(n, 2); assert.equal(later("story:1", job, async () => {}), true); await new Promise((r) => setTimeout(r, 40));
+});
+test("the owner's three added rules reach the writer, also in a brief that an admin changed", async () => {
+  const { EDITOR_BRIEF, withAdded } = await import("../src/agent/brief.ts"), before = EDITOR_BRIEF.replace(/\n6\. Introduce[\s\S]*?\n9\. Keep/, "\n6. Keep").replace("\n10. Mobile", "\n7. Mobile");
+  assert.ok(!before.includes("Pokhran")); assert.equal(withAdded(before), EDITOR_BRIEF); assert.equal(withAdded(EDITOR_BRIEF), EDITOR_BRIEF);
+  assert.match(withAdded("My own brief."), /^My own brief\.\n\n6\. Introduce Before Referencing[\s\S]*Key Numbers section\.$/);
+  await setSetting("agent_brief", `${before}\nMy own line.`); await setSetting("owner_brief", "2"); await migrate();
+  assert.equal((await one("select value from settings where key='agent_brief'"))!.value, `${EDITOR_BRIEF}\nMy own line.`);
+  await setSetting("agent_brief", EDITOR_BRIEF); await migrate(); assert.equal((await one("select value from settings where key='agent_brief'"))!.value, EDITOR_BRIEF);
+});
+test("a draft with a missing part or a name in English letters is sent back", async () => {
+  const { faults } = await import("../src/agent/write.ts");
+  const good = { headline: "शाह ने योजना शुरू की", dek: "सार", slug: "x", key_points: ["1 योजना", "2 करोड़", "3 राज्य"], sections: [{ heading: "", paragraphs: ["गृह मंत्री अमित शाह ने GST portal और Google के साथ API शुरू किया। नारी शक्ति योजना भी चलेगी।"] }], seo_title: "", seo_description: "", category: "desh", tags: [] };
+  assert.deepEqual(faults(good), []);
+  assert.deepEqual(faults({ ...good, headline: " ", dek: "", key_points: ["एक"] }).map((f) => f.split(" ").slice(0, 3).join(" ")), ["The headline is", "The subheadline (dek)", "The key numbers"]);
+  const bad = faults({ ...good, sections: [{ heading: "", paragraphs: ["गृह मंत्री Shah ने नारियों से बात की, उनके भ्राता भी थे।"] }] }); assert.match(bad[0], /letters: Shah\./); assert.match(bad[1], /नारियों, भ्राता/);
+  assert.match(faults(good, 500)[0], /^It had only/);
+});
+test("auto-publish holds an article without its subheadline or key numbers", async () => {
+  const a = (await one("select id,dek,key_points from articles where origin='ai' order by id desc"))!, { reasonsToHold } = await import("../src/agent/auto.ts"), { settings } = await import("../src/db.ts");
+  const missing = async () => (await reasonsToHold(a.id, await settings())).filter((r) => r.startsWith("Missing"));
+  assert.deepEqual(await missing(), []);
+  await run("update articles set dek='',key_points='[]' where id=?", a.id); assert.deepEqual(await missing(), ["Missing: subheadline, key numbers"]);
+  await run("update articles set dek=?,key_points=? where id=?", a.dek, a.key_points, a.id);
 });

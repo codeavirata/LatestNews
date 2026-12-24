@@ -93,6 +93,7 @@ async function makeDraft(clusterId: number, userId: number | null, instead = 0):
   const d = await writeStory(s.agent_model_write, cap, s.agent_brief.trim() || EDITOR_BRIEF, cats.map((c) => `${c.slug} (${c.name})`).join(", "), Number(s.agent_words),
     { releases: items.filter((i) => i.official && i.body), confirmed, single: useSingle ? single : [], disagreements: facts.disagreements, avoid });
   if (draftWords(d) < least) return leave(`${aiName(s)} could write only ${draftWords(d)} words from these reports.`);
+  if (!d.headline) return leave(`${aiName(s)} wrote no headline.`);
   // Wording that runs too close to an outlet is put right before anyone sees the draft. If this fails, the copy check still blocks it.
   try {
     const at = 3 + d.key_points.length;
