@@ -29,6 +29,7 @@ test("article markup is valid and hides sources", async () => {
   const a = ld.find((x) => x["@type"] === "NewsArticle"); assert.equal(a.author["@type"], "Organization"); assert.equal(a.inLanguage, "hi-IN");
   assert.match(h, /href="\/terms"/);
   for (const p of ["/", "/about", "/privacy", "/author/desk", "/llms.txt"]) assert.doesNotMatch(await (await app.request(p)).text(), /\bAI\b|एआई/, p);
+  const about = await (await app.request("/about")).text(); assert.match(about, /independent digital news and information platform/); assert.match(about, /href="\/contact"/);
   const terms = await (await app.request("/terms")).text(); assert.match(terms, /User Policy &amp; Terms of Use/); assert.match(terms, /9\. Grievance Redressal/);
   const old = await app.request("/editorial-policy"); assert.equal(old.status, 302); assert.equal(old.headers.get("location"), "/terms");
   assert.match(await (await app.request("/contact?topic=grievance")).text(), /value="grievance" selected|selected="" value="grievance"|value="grievance" selected=""/);
