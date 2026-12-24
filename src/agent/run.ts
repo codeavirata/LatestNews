@@ -6,6 +6,7 @@ import { decide } from "./auto.ts";
 import { EDITOR_BRIEF } from "./brief.ts";
 import { clusterItems, clusterItemsOf, detach, mergeStories } from "./cluster.ts";
 import { DEVANAGARI, fetchFeed, readPages, readReleases } from "./feeds.ts";
+import { aiName, aiSettings } from "./ai.ts";
 import { QuotaError } from "./gemini.ts";
 import { cleanNames, rewordClose } from "./reword.ts";
 import { dropUnusedPhotos, findPhoto } from "./photos.ts";
@@ -48,7 +49,7 @@ export async function redraft(articleId: number, userId: number): Promise<{ id?:
   });
 }
 async function makeDraft(clusterId: number, userId: number | null, instead = 0): Promise<{ id?: number; reason?: string; note?: string }> {
-  const s = await settings();
+  const s = await aiSettings();
   const cluster = await one("select * from clusters where id=?", clusterId);
   if (!cluster) return { reason: "The story no longer exists." };
   if (cluster.article_id && Number(cluster.article_id) !== instead) return { reason: "This story already has a draft." };
@@ -84,7 +85,7 @@ async function makeDraft(clusterId: number, userId: number | null, instead = 0):
   const avoid = src ? [...new Set([...confirmed, ...single].flatMap((f) => matches(f.fact, src.outlets, names).passages))].slice(0, 40) : [];
   const d = await writeStory(s.agent_model_write, cap, s.agent_brief.trim() || EDITOR_BRIEF, cats.map((c) => `${c.slug} (${c.name})`).join(", "), Number(s.agent_words),
     { releases: items.filter((i) => i.official && i.body), confirmed, single: useSingle ? single : [], disagreements: facts.disagreements, avoid });
-  if (draftWords(d) < least) return leave(`Gemini could write only ${draftWords(d)} words from these reports.`);
+  if (draftWords(d) < least) return leave(`${aiName(s)} could write only ${draftWords(d)} words from these reports.`);
   // Wording that runs too close to an outlet is put right before anyone sees the draft. If this fails, the copy check still blocks it.
   try {
     const at = 3 + d.key_points.length;
@@ -155,7 +156,7 @@ async function begin(trigger: string): Promise<{ id: number; step: () => Promise
   const log: string[] = [], n = { fetched: 0, fresh: 0, drafted: 0, published: 0 };
   const { id } = await run("insert into agent_runs(started_at,trigger) values(?,?)", now(), trigger);
   const save = (end: number | null) => run("update agent_runs set finished_at=?,fetched=?,new_items=?,drafted=?,published=?,log=? where id=?", end, n.fetched, n.fresh, n.drafted, n.published, log.join("\n").slice(0, 8000), id);
-  const s = { ...(await settings()) }, windowMs = windowOf(s);
+  const s = await aiSettings(), windowMs = windowOf(s);
 
   const feeds = async (after = 0): Promise<void> => {
     const queue = await all("select * from feeds where enabled=1 and id>? order by id limit 12", after), last = queue.at(-1)?.id;
