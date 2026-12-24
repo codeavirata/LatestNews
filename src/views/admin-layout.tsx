@@ -56,7 +56,7 @@ export const Desk = async ({ title, path, user, wide, actions, msg, err, childre
         <a className="skip" href="#main">Skip to content</a>
         {!wide && <><header className="top">
           <button type="button" id="menu" aria-expanded="false" aria-controls="desk-nav"><Icon name="menu" />Menu</button>
-          <a className="name" href="/workspace"><img src="/favicon.svg" alt="" width="32" height="32" />{s.site_name}</a>
+          <a className="name" href="/" title="Open the site"><img src="/favicon.svg" alt="" width="32" height="32" />{s.site_name}</a>
           <form className="find" action="/workspace/articles" role="search"><Icon name="search" /><input type="search" name="q" placeholder="Find an article by headline" aria-label="Find an article by headline" /></form>
           <a className="site" href="/" target="_blank"><Icon name="open" />View site</a>
           <form method="post" action="/workspace/new"><button className="new"><Icon name="pen" />New article</button></form>
