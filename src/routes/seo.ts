@@ -73,7 +73,7 @@ seo.get("/llms.txt", async (c) => {
 
 > ${s.site_description}
 
-Language: Hindi (hi-IN). Reading is free and needs no account. Many articles are drafted with AI from government releases and facts reported by several news outlets; the editorial policy explains how. Corrections are listed on their own page.
+Language: Hindi (hi-IN). Reading is free and needs no account. Many articles are drafted with AI from facts reported by several news outlets; the editorial policy explains how. Corrections are listed on their own page.
 
 ## Sections
 ${(await categories()).map((k) => `- [${k.name}](${U}/${k.slug}): ${k.blurb}`).join("\n")}
