@@ -1,60 +1,88 @@
 import { background } from "#platform";
 import { Hono, type Context } from "hono";
 import { config } from "../config.ts";
-import { all, audit, categories, DEFAULTS, now, one, run, setSetting, settings, type Row } from "../db.ts";
+import { all, audit, categories, DEFAULTS, forgetCategories, now, one, run, setSetting, settings, type Row } from "../db.ts";
 import type { Env } from "../types.ts";
 import { createInvite, requireRole, ROLES, validEmail, type Role } from "../lib/auth.ts";
 import { emailReady, mailLayout, sendMail } from "../lib/email.ts";
-import { articleUrl, listPublished } from "../lib/content.ts";
+import { articleUrl, listPublished, removeArticle } from "../lib/content.ts";
 import { dayKey, escapeHtml, parseList } from "../lib/text.ts";
 import { listModels, usedToday } from "../agent/gemini.ts";
 import { addSamples } from "../lib/samples.ts";
 import { fetchFeed } from "../agent/feeds.ts";
 import { agentRunning, draftCluster, runAgent } from "../agent/run.ts";
 import { Desk, Field, Toggle, when } from "../views/admin-layout.tsx";
+import { ReadsChart, readsPerDay } from "../views/chart.tsx";
 import { Pick } from "../views/form.tsx";
 import { Raw } from "../views/layout.tsx";
 import { page } from "../views/render.ts";
+import { body, go, notes, num } from "./helpers.ts";
 
 export const admin = new Hono<Env>();
 admin.use("/admin/*", requireRole("admin"));
-admin.use("/admin", requireRole("admin"));
+admin.use("/admin", requireRole("writer"));
 const me = (c: Context<Env>) => c.get("user")!;
-const go = (c: Context, path: string, ok = "", err = "") => c.redirect(`${path}${ok || err ? `?${new URLSearchParams(ok ? { ok } : { err })}` : ""}`, 303);
-const notes = (c: Context) => ({ msg: c.req.query("ok"), err: c.req.query("err") });
-const body = async (c: Context) => { const b = await c.req.parseBody({ all: true }); return { has: (k: string) => b[k] !== undefined, get: (k: string, n = 500) => String([b[k]].flat()[0] ?? "").trim().slice(0, n), list: (k: string) => [b[k] ?? []].flat().map(String) }; };
-const num = (n: any) => Number(n ?? 0).toLocaleString("en-IN");
 
 /* ---------- analytics ---------- */
-admin.get("/admin", async (c) => {
-  const days = c.req.query("days") === "7" ? 7 : 30;
-  const keys = Array.from({ length: days }, (_, i) => dayKey(now() - (days - 1 - i) * 864e5));
-  const by = Object.fromEntries((await all("select day,sum(count) n from page_views where day>=? group by day", keys[0])).map((r) => [r.day, Number(r.n)]));
-  const data = keys.map((d) => ({ d, n: by[d] ?? 0 })), total = data.reduce((a, b) => a + b.n, 0), raw0 = Math.max(4, ...data.map((d) => d.n));
-  const mag = 10 ** Math.floor(Math.log10(raw0 / 2)), step = [1, 2, 5, 10].map((m) => m * mag).find((s) => s * 2 >= raw0)!, max = step * 2;
-  const label = (d: string) => new Date(`${d}T00:00:00Z`).toLocaleDateString("en-IN", { day: "numeric", month: "short", timeZone: "UTC" });
-  const top = await all("select a.title,a.slug,sum(v.count) n from views v join articles a on a.id=v.article_id where v.day>=? group by a.id order by n desc limit 10", keys[0]);
-  const refs = await all("select referrer,sum(count) n from page_views where day>=? group by referrer order by n desc limit 10", keys[0]);
+admin.get("/admin", (c) => c.redirect("/workspace"));
+const PERIODS = [7, 30, 90];
+admin.get("/admin/analytics", async (c) => {
+  const days = PERIODS.find((d) => String(d) === c.req.query("days")) ?? 30, data = await readsPerDay(days), since = data[0].d, from = Date.parse(`${since}T00:00:00+05:30`);
+  const before = Number((await one("select sum(count) n from page_views where day>=? and day<?", dayKey(from - days * 864e5), since))!.n ?? 0), total = data.reduce((a, b) => a + b.n, 0), change = before ? Math.round(((total - before) / before) * 100) : null;
+  const top = await all("select a.title,a.slug,sum(v.count) n from views v join articles a on a.id=v.article_id where v.day>=? group by a.id order by n desc limit 10", since);
+  const refs = await all("select referrer,sum(count) n from page_views where day>=? group by referrer order by n desc limit 10", since);
+  const sections = await all("select c.name,(select count(*) from articles a where a.category=c.slug and a.status='published' and a.published_at>=?) made,(select coalesce(sum(v.count),0) from views v join articles a on a.id=v.article_id where a.category=c.slug and v.day>=?) n from categories c order by n desc, c.position", from, since);
+  const team = await all("select coalesce(u.name,'') name,count(*) made,coalesce(sum((select sum(v.count) from views v where v.article_id=a.id and v.day>=?)),0) n from articles a left join users u on u.id=a.author_id where a.status='published' and a.is_sample=0 and a.published_at>=? group by a.author_id order by made desc limit 30", since, from);
   const c1 = async (q: string, ...a: any[]) => num((await one(q, ...a))!.n);
-  return page(c, <Desk title="Analytics" path="/admin" user={me(c)} {...notes(c)} actions={<nav className="tabs"><a href="/admin?days=7" aria-current={days === 7 ? "page" : undefined}>7 days</a><a href="/admin" aria-current={days === 30 ? "page" : undefined}>30 days</a></nav>}>
+  return page(c, <Desk title="Analytics" path="/admin/analytics" user={me(c)} {...notes(c)} actions={<nav className="tabs" aria-label="Period">{PERIODS.map((d) => <a key={d} href={`/admin/analytics?days=${d}`} aria-current={days === d ? "page" : undefined}>{d} days</a>)}</nav>}>
       <dl className="tiles">
-        <div><dt>Page reads, last {days} days</dt><dd>{num(total)}</dd></div>
-        <div><dt>Published articles</dt><dd>{await c1("select count(*) n from articles where status='published'")}</dd></div>
-        <div><dt>Waiting for review</dt><dd><a href="/workspace?status=review">{await c1("select count(*) n from articles where status='review'")}</a></dd></div>
-        <div><dt>Accounts</dt><dd>{await c1("select count(*) n from users")}</dd></div>
+        <div><dt>Page reads, last {days} days</dt><dd>{num(total)}<span className="soft">{change === null ? "No earlier period to compare" : change === 0 ? "Same as the period before" : `${Math.abs(change)}% ${change > 0 ? "more" : "fewer"} than the period before`}</span></dd></div>
+        <div><dt>Articles published</dt><dd>{await c1("select count(*) n from articles where status='published' and published_at>=?", from)}</dd></div>
+        <div><dt>New accounts</dt><dd>{await c1("select count(*) n from users where created_at>=?", from)}<span className="soft">{await c1("select count(*) n from users")} in all</span></dd></div>
         <div><dt>Newsletter readers</dt><dd>{await c1("select count(*) n from subscribers where status='active'")}</dd></div>
       </dl>
       <h2>Page reads per day</h2>
-      <div className="chart" role="img" aria-label={`Page reads per day for ${days} days, ${num(total)} in total. The table below has every value.`}>
-        <div className="axis">{[max, step, 0].map((t) => <span style={{ bottom: `${(t / max) * 100}%` }}>{num(t)}</span>)}</div>
-        <div className="plot">{data.map((d, i) => <div className="slot" tabIndex={0} data-tip={`${label(d.d)}: ${num(d.n)}`}><i style={{ height: `${(d.n / max) * 100}%` }}></i>{(i === 0 || i === days - 1 || i === Math.floor(days / 2)) && <span>{label(d.d)}</span>}</div>)}</div>
-      </div>
-      <details><summary>Show as a table</summary><table><thead><tr><th>Day</th><th className="n">Page reads</th></tr></thead><tbody>{[...data].reverse().map((d) => <tr><td>{label(d.d)}</td><td className="n">{num(d.n)}</td></tr>)}</tbody></table></details>
-      <div className="cols"><section><h2>Most read articles</h2>{top.length ? <table><tbody>{top.map((r) => <tr><td lang="hi"><a href={`/news/${r.slug}`}>{r.title}</a></td><td className="n">{num(r.n)}</td></tr>)}</tbody></table> : <p>No reads counted yet.</p>}</section>
-        <section><h2>Where readers come from</h2>{refs.length ? <table><tbody>{refs.map((r) => <tr><td>{r.referrer || "Direct or unknown"}</td><td className="n">{num(r.n)}</td></tr>)}</tbody></table> : <p>No visits counted yet.</p>}</section></div>
+      <ReadsChart data={data} />
+      <div className="cols"><section><h2>Most read articles</h2>{top.length ? <table><tbody>{top.map((r) => <tr key={r.slug}><td lang="hi"><a href={`/news/${r.slug}`}>{r.title}</a></td><td className="n">{num(r.n)}</td></tr>)}</tbody></table> : <p>No reads counted yet.</p>}</section>
+        <section><h2>Where readers come from</h2>{refs.length ? <table><tbody>{refs.map((r) => <tr key={r.referrer}><td>{r.referrer || "Direct or unknown"}</td><td className="n">{num(r.n)}</td></tr>)}</tbody></table> : <p>No visits counted yet.</p>}</section>
+        <section><h2>Sections</h2><table><thead><tr><th>Section</th><th className="n">Published</th><th className="n">Reads</th></tr></thead><tbody>{sections.map((r) => <tr key={r.name}><td lang="hi">{r.name}</td><td className="n">{num(r.made)}</td><td className="n">{num(r.n)}</td></tr>)}</tbody></table></section>
+        <section><h2>Bylines</h2>{team.length ? <table><thead><tr><th>Byline</th><th className="n">Published</th><th className="n">Reads</th></tr></thead><tbody>{team.map((r) => <tr key={r.name}><td>{r.name || "News desk"}</td><td className="n">{num(r.made)}</td><td className="n">{num(r.n)}</td></tr>)}</tbody></table> : <p>Nothing was published in this period.</p>}</section></div>
       <p className="soft">Counted without cookies or personal data. A read counts after four seconds on screen. Known bots are left out.</p>
     </Desk>,
   );
+});
+
+/* ---------- sections ---------- */
+/** Addresses the site already uses, so a section cannot hide a page. */
+const TAKEN = "about account admin api auth author bookmarks contact corrections cron css fonts forgot healthz invite js latest login logout media news newsletter privacy reset rss search series setup signup tag terms trending workspace".split(" ");
+const renumber = async (order: string[]) => { for (const [i, slug] of order.entries()) await run("update categories set position=? where slug=?", i, slug); forgetCategories(); };
+admin.get("/admin/sections", async (c) => {
+  const rows = await all("select c.*,(select count(*) from articles a where a.category=c.slug) n from categories c order by c.position, c.slug");
+  return page(c, <Desk title="Sections" path="/admin/sections" user={me(c)} {...notes(c)}>
+      <p className="soft">The order here is the order in the site's menu and on the home page. A section's address stays the same, so links keep working.</p>
+      {rows.map((s, i) => <form key={s.slug} className="card row" method="post" action={`/admin/sections/${s.slug}`}><Field id={`name-${s.slug}`} label="Name" name="name" value={s.name} required maxLength={40} lang="hi" /><Field id={`blurb-${s.slug}`} label="What it covers" name="blurb" value={s.blurb} maxLength={200} lang="hi" />
+        <div className="inline"><button className="quiet" name="do" value="save">Save</button><button className="quiet" name="do" value="up" formNoValidate disabled={!i}>Up</button><button className="quiet" name="do" value="down" formNoValidate disabled={i === rows.length - 1}>Down</button><button className="quiet danger" name="do" value="delete" formNoValidate disabled={s.n > 0 || rows.length < 2}>Delete</button></div>
+        <p className="soft full">/{s.slug}, {num(s.n)} {s.n === 1 ? "article" : "articles"}{s.n > 0 && ". Move its articles before deleting it."}</p></form>)}
+      <form className="card" method="post" action="/admin/sections"><h2>New section</h2><div className="cols"><Field label="Name" name="name" required maxLength={40} lang="hi" /><Field label="Address" name="slug" required pattern="[a-z]{2,24}" hint="One short word in small English letters, such as mausam." /></div><Field label="What it covers" name="blurb" maxLength={200} lang="hi" /><button>Add section</button></form>
+    </Desk>);
+});
+admin.post("/admin/sections", async (c) => {
+  const b = await body(c), slug = b.get("slug"), name = b.get("name", 40);
+  if (!name || !/^[a-z]{2,24}$/.test(slug)) return go(c, "/admin/sections", "", "Give a name, and an address of 2 to 24 small English letters.");
+  if (TAKEN.includes(slug) || (await one("select 1 from categories where slug=?", slug))) return go(c, "/admin/sections", "", `The address /${slug} is already in use.`);
+  await run("insert into categories(slug,name,color,blurb,position) values(?,?,'blue',?,(select coalesce(max(position),0)+1 from categories))", slug, name, b.get("blurb", 200)); forgetCategories();
+  await audit(me(c).id, "section.add", slug, name); return go(c, "/admin/sections", "Section added.");
+});
+admin.post("/admin/sections/:slug", async (c) => {
+  const slug = c.req.param("slug"), b = await body(c), act = b.get("do"), order = (await all("select slug from categories order by position, slug")).map((r) => r.slug as string), at = order.indexOf(slug);
+  if (at < 0) return go(c, "/admin/sections", "", "That section was deleted.");
+  if (act === "up" || act === "down") { const to = act === "up" ? at - 1 : at + 1; if (to < 0 || to >= order.length) return go(c, "/admin/sections"); [order[at], order[to]] = [order[to], order[at]]; await renumber(order); }
+  else if (act === "delete") {
+    if (order.length < 2 || (await one("select 1 from articles where category=?", slug))) return go(c, "/admin/sections", "", "Only an empty section can be deleted, and one must remain.");
+    await run("delete from categories where slug=?", slug); forgetCategories();
+  } else { if (!b.get("name")) return go(c, "/admin/sections", "", "A section needs a name."); await run("update categories set name=?,blurb=? where slug=?", b.get("name", 40), b.get("blurb", 200), slug); forgetCategories(); }
+  await audit(me(c).id, `section.${["up", "down", "delete"].includes(act) ? act : "update"}`, slug);
+  return go(c, "/admin/sections", act === "delete" ? "Section deleted." : "Saved.");
 });
 
 /* ---------- news agent ---------- */
@@ -280,9 +308,8 @@ admin.post("/admin/settings", async (c) => {
 });
 admin.post("/admin/samples/add", async (c) => { const n = await addSamples(); await audit(me(c).id, "article.add_samples", "", String(n)); return go(c, "/admin/settings", `${n} sample articles added.`); });
 admin.post("/admin/samples", async (c) => {
-  for (const t of ["versions", "corrections", "bookmarks", "views"]) await run(`delete from ${t} where article_id in (select id from articles where is_sample=1)`);
-  await run("delete from article_fts where rowid in (select id from articles where is_sample=1)");
-  const r = await run("delete from articles where is_sample=1"); await audit(me(c).id, "article.delete_samples", "", String(r.changes)); return go(c, "/admin/settings", `${r.changes} sample articles deleted.`);
+  const rows = await all("select id from articles where is_sample=1"); for (const r of rows) await removeArticle(r.id);
+  await audit(me(c).id, "article.delete_samples", "", String(rows.length)); return go(c, "/admin/settings", `${rows.length} sample articles deleted.`);
 });
 
 /* ---------- logs and backup ---------- */
@@ -294,7 +321,7 @@ admin.get("/admin/email", async (c) => {
   const rows = await all("select * from outbox order by id desc limit 200");
   return page(c, <Desk title="Email log" path="/admin/email" user={me(c)}>{!emailReady() && <p className="msg">Email is not set up. Messages are listed here but not sent. Sign-in codes appear in the server log.</p>}<div className="scroll"><table><thead><tr><th>When</th><th>To</th><th>Subject</th><th>Result</th></tr></thead><tbody>{rows.map((r) => <tr><td>{when(r.created_at)}</td><td>{r.to_email}</td><td lang="hi">{r.subject}</td><td>{({ sent: "Sent", failed: "Failed", not_sent: "Not sent" } as any)[r.status]} <span className="bad">{r.error}</span></td></tr>)}</tbody></table></div></Desk>);
 });
-export const BACKUP_TABLES = ["settings", "categories", "users", "series", "media", "articles", "versions", "corrections", "bookmarks", "subscribers", "newsletters", "messages", "views", "page_views", "audit", "feeds"];
+export const BACKUP_TABLES = ["settings", "categories", "users", "series", "media", "articles", "versions", "corrections", "notes", "assignments", "bookmarks", "subscribers", "newsletters", "messages", "views", "page_views", "audit", "feeds"];
 admin.get("/admin/backup", async (c) => page(c, <Desk title="Backup" path="/admin/backup" user={me(c)}>
     <div className="card"><h2>Full backup</h2><p>Articles with history, images, users, readers, settings and logs in one JSON file. Passwords and sign-ins are left out, so staff reset their passwords after a restore.</p><p className="soft">The file contains email addresses. Keep it private.</p><a className="button" href="/admin/backup/full.json">Download backup</a></div>
     <div className="card"><h2>Articles only</h2><p>A spreadsheet of every article with its text.</p><a className="button quiet" href="/admin/backup/articles.csv">Download articles as CSV</a></div>

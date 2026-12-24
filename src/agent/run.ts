@@ -89,7 +89,7 @@ export async function draftCluster(clusterId: number, userId: number | null = nu
   const d = await callJson<Draft>(s.agent_model_write, WRITE_PROMPT(cats.map((c) => `${c.slug} (${c.name})`).join(", ")), notes, DRAFT_SCHEMA, cap, 0.7);
   const body = d.sections.map((x) => (x.heading?.trim() ? `<h2>${escapeHtml(x.heading.trim())}</h2>` : "") + x.paragraphs.map((p) => `<p>${escapeHtml(p.trim())}</p>`).join("")).join("");
   const id = await createArticle({
-    title: d.headline, dek: d.dek, body, key_points: d.key_points, category: cats.some((c) => c.slug === d.category) ? d.category : "desh",
+    title: d.headline, dek: d.dek, body, key_points: d.key_points, category: cats.some((c) => c.slug === d.category) ? d.category : cats[0].slug,
     tags: d.tags, seo_title: d.seo_title, seo_description: d.seo_description, slug: d.slug,
     no_ads: facts.flags.some((x) => ["death", "sexual_violence", "communal", "self_harm"].includes(x)),
   }, { status: "review", origin: "ai", cluster_id: clusterId, checks: { flags: facts.flags, single, disagreements: facts.disagreements }, user_id: userId });

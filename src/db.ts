@@ -97,6 +97,19 @@ create table if not exists messages (
   handled integer not null default 0, created_at integer not null
 );
 
+create table if not exists notes (
+  id integer primary key, article_id integer not null, user_id integer, body text not null, created_at integer not null
+);
+create index if not exists notes_article on notes(article_id, id);
+create table if not exists assignments (
+  id integer primary key, title text not null, details text not null default '', category text not null default '',
+  assignee_id integer, due_day text not null default '', article_id integer, done integer not null default 0,
+  created_by integer, created_at integer not null
+);
+create table if not exists editing (
+  article_id integer not null, user_id integer not null, at integer not null, primary key(article_id, user_id)
+);
+
 create table if not exists views (
   day text not null, article_id integer not null, count integer not null default 0, primary key(day, article_id)
 );
@@ -150,6 +163,7 @@ export const DEFAULTS: Record<string, string> = {
   tagline: "दिन भर की ज़रूरी ख़बरें, साफ़ हिंदी में",
   site_description: "देश, दुनिया, राजनीति, कारोबार, खेल और टेक की ताज़ा ख़बरें और आसान भाषा में पूरी जानकारी।",
   desk_name: "न्यूज़ डेस्क",
+  breaking_text: "", breaking_article: "", breaking_until: "0",
   contact_email: "", publisher_name: "", publisher_address: "", grievance_name: "", grievance_email: "",
   show_sources: "0", show_ai_label: "0", noindex: "1",
   ads_enabled: "0", ads_publisher: "", ads_slot_home: "", ads_slot_feed: "", ads_slot_article: "", ads_slot_end: "",
@@ -185,8 +199,10 @@ export async function setSetting(key: string, value: string) {
 
 let cats: Row[] | null = null;
 export async function categories(): Promise<Row[]> {
-  return (cats ??= await all("select * from categories order by position"));
+  return (cats ??= await all("select * from categories order by position, slug"));
 }
+/** Call after changing a section, so every page sees it. */
+export const forgetCategories = () => { cats = null; };
 
 export async function migrate() {
   await createTables(SCHEMA);

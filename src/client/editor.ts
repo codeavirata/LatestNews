@@ -1,7 +1,25 @@
-import { Editor } from "@tiptap/core";
+import { Editor, Node } from "@tiptap/core";
 import StarterKit from "@tiptap/starter-kit";
 import Image from "@tiptap/extension-image";
 import Placeholder from "@tiptap/extension-placeholder";
+import { TableKit } from "@tiptap/extension-table";
+
+/** A YouTube video, shown with YouTube's player that sets no cookies until it is played. */
+const Video = Node.create({
+  name: "video", group: "block", atom: true, draggable: true,
+  addAttributes: () => ({ src: { default: "" }, title: { default: "YouTube वीडियो" } }),
+  parseHTML: () => [{ tag: "iframe[src]" }],
+  renderHTML: ({ HTMLAttributes }) => ["iframe", { ...HTMLAttributes, loading: "lazy", allowfullscreen: "true" }],
+  // A frame would swallow clicks, so while writing the video stands as its picture-sized card.
+  addNodeView: () => ({ node }) => { const dom = document.createElement("div"); dom.className = "video"; dom.lang = "en"; dom.textContent = `YouTube video ${node.attrs.src.split("/").pop()}`; return { dom }; },
+});
+function youtubeId(address: string): string | null {
+  try {
+    const u = new URL(address.trim()), host = u.hostname.replace(/^(www|m)\./, "");
+    const id = host === "youtu.be" ? u.pathname.slice(1) : /^youtube(-nocookie)?\.com$/.test(host) ? u.searchParams.get("v") ?? u.pathname.split("/")[2] : null;
+    return id && /^[\w-]{11}$/.test(id) ? id : null;
+  } catch { return null; }
+}
 
 const $ = <T extends HTMLElement = HTMLElement>(s: string) => document.querySelector<T>(s)!;
 const val = (s: string) => ($(s) as HTMLInputElement | null)?.value ?? "";
@@ -94,6 +112,9 @@ function start() {
     ["क्रम वाली सूची", "numbered ordered list", () => editor.chain().focus().toggleOrderedList().run()],
     ["उद्धरण", "quote", () => editor.chain().focus().toggleBlockquote().run()],
     ["तस्वीर", "image photo tasveer", () => insertImage()],
+    ["वीडियो", "video youtube", () => addVideo()],
+    ["तालिका", "table talika", () => addTable()],
+    ["यह भी पढ़ें", "also read related link", () => alsoRead()],
     ["रेखा", "divider line rekha", () => editor.chain().focus().setHorizontalRule().run()],
   ];
   let hits = blocks, at = 0;
@@ -112,7 +133,7 @@ function start() {
   }
   const editor = new Editor({
     element: $("#editor"), content: st.body,
-    extensions: [StarterKit.configure({ heading: { levels: [2, 3] }, codeBlock: false, code: false, link: { openOnClick: false } }), Image, Placeholder.configure({ placeholder: "यहां लिखें। विकल्पों के लिए / दबाएं।" })],
+    extensions: [StarterKit.configure({ heading: { levels: [2, 3] }, codeBlock: false, code: false, link: { openOnClick: false } }), Image, Video, TableKit.configure({ table: { resizable: false } }), Placeholder.configure({ placeholder: "यहां लिखें। विकल्पों के लिए / दबाएं।" })],
     editorProps: {
       attributes: { "aria-label": "Article body", lang: "hi", role: "textbox", "aria-multiline": "true" },
       handleKeyDown: (_v, e) => {
@@ -126,21 +147,49 @@ function start() {
     onUpdate: () => { touch(); slash(); }, onSelectionUpdate: () => { slash(); tools(); }, onBlur: () => { menu.hidden = true; },
   });
   const insertImage = () => openImages((m) => editor.chain().focus().setImage({ src: `/media/${m.id}`, alt: m.alt }).run());
+  const addTable = () => !editor.isActive("table") && editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run();
+  /** One line under the toolbar that asks for an address. Pressing its button in the toolbar again puts it away. */
+  function ask(id: string, hint: string, label: string, done: (v: string) => string | void) {
+    const open = $(".linkbox"), same = open?.dataset.for === id; open?.remove(); if (same) return;
+    const f = document.createElement("form"); f.className = "linkbox"; f.dataset.for = id; f.lang = "en";
+    const i = document.createElement("input"), b = document.createElement("button"); i.type = "url"; i.required = true; i.placeholder = hint; i.setAttribute("aria-label", label); b.textContent = label; f.append(i, b);
+    f.onsubmit = (e) => { e.preventDefault(); const wrong = done(i.value); if (wrong) { i.setCustomValidity(wrong); i.reportValidity(); } else f.remove(); };
+    i.oninput = () => i.setCustomValidity("");
+    $(".tools").after(f); i.focus();
+  }
+  const addVideo = () => ask("video", "https://www.youtube.com/watch?v=", "Add video", (v) => {
+    const id = youtubeId(v); if (!id) return "Paste the address of one YouTube video.";
+    editor.chain().focus().insertContent({ type: "video", attrs: { src: `https://www.youtube-nocookie.com/embed/${id}` } }).run();
+  });
+  let looking = 0;
+  async function find() {
+    const mine = ++looking, list: any[] = await fetch(`/workspace/find.json?q=${encodeURIComponent(val("#find-q"))}`).then((r) => r.json()).catch(() => []);
+    if (mine !== looking) return;
+    const others = list.filter((a) => a.slug !== (val("#slug") || ($("#slug") as HTMLInputElement).placeholder));
+    $("#find-list").replaceChildren(...others.map((a) => {
+      const li = document.createElement("li"), b = document.createElement("button"); b.type = "button"; b.className = "quiet"; b.textContent = a.title;
+      b.onclick = () => { dialog("#d-find").close(); editor.chain().focus().insertContent({ type: "paragraph", content: [{ type: "text", marks: [{ type: "bold" }], text: "यह भी पढ़ें: " }, { type: "text", marks: [{ type: "link", attrs: { href: `/news/${a.slug}` } }], text: a.title }] }).run(); };
+      li.append(b); return li;
+    }));
+    if (!others.length) $("#find-list").textContent = "कोई प्रकाशित ख़बर नहीं मिली।";
+  }
+  const alsoRead = () => { ($("#find-q") as HTMLInputElement).value = ""; dialog("#d-find").showModal(); void find(); };
+  let wait = 0; $("#find-q").addEventListener("input", () => { clearTimeout(wait); wait = window.setTimeout(find, 250); });
+  const inTable: Record<string, () => void> = {
+    "row+": () => editor.chain().focus().addRowAfter().run(), "col+": () => editor.chain().focus().addColumnAfter().run(), "row-": () => editor.chain().focus().deleteRow().run(), "col-": () => editor.chain().focus().deleteColumn().run(), "table-": () => editor.chain().focus().deleteTable().run(),
+  };
+  document.querySelectorAll<HTMLElement>("[data-table]").forEach((b) => (b.onclick = () => { editor.view.focus(); inTable[b.dataset.table!](); }));
   const cmds: Record<string, () => void> = {
     undo: () => editor.chain().focus().undo().run(), redo: () => editor.chain().focus().redo().run(), bold: () => editor.chain().focus().toggleBold().run(), italic: () => editor.chain().focus().toggleItalic().run(),
-    h2: blocks[0][2], h3: blocks[1][2], ul: blocks[2][2], quote: blocks[4][2], image: insertImage,
+    h2: blocks[0][2], h3: blocks[1][2], ul: blocks[2][2], quote: blocks[4][2], image: insertImage, video: addVideo, table: addTable, also: alsoRead,
     link: () => {
       if (editor.isActive("link")) return void editor.chain().focus().extendMarkRange("link").unsetLink().run();
-      const box = $("#link-url") as HTMLInputElement | null;
-      if (box) return void box.parentElement!.remove();
-      const f = document.createElement("form"); f.className = "linkbox"; f.innerHTML = '<input id="link-url" type="url" required placeholder="https://" aria-label="Link address"><button>Add link</button>';
-      f.onsubmit = (e) => { e.preventDefault(); const href = val("#link-url"); f.remove(); editor.chain().focus().setLink({ href }).run(); };
-      $(".tools").after(f); f.querySelector("input")!.focus();
+      ask("link", "https://", "Add link", (href) => void editor.chain().focus().setLink({ href }).run());
     },
   };
-  document.querySelectorAll<HTMLElement>("[data-cmd]").forEach((b) => (b.onclick = () => cmds[b.dataset.cmd!]()));
+  document.querySelectorAll<HTMLElement>("[data-cmd]").forEach((b) => (b.onclick = () => { editor.view.focus(); cmds[b.dataset.cmd!](); }));
   const marks: Record<string, [string, object?]> = { bold: ["bold"], italic: ["italic"], h2: ["heading", { level: 2 }], h3: ["heading", { level: 3 }], ul: ["bulletList"], quote: ["blockquote"], link: ["link"] };
-  const tools = () => { for (const [k, m] of Object.entries(marks)) $(`[data-cmd=${k}]`).setAttribute("aria-pressed", String(editor.isActive(m[0], m[1]))); };
+  const tools = () => { for (const [k, m] of Object.entries(marks)) $(`[data-cmd=${k}]`).setAttribute("aria-pressed", String(editor.isActive(m[0], m[1]))); $("#table-tools").hidden = !editor.isActive("table"); };
 
   /* ---- saving ---- */
   const say = (t: string, bad = false) => { const s = $("#saved"); s.textContent = t; s.classList.toggle("bad", bad); };
@@ -158,14 +207,14 @@ function start() {
       const r = await fetch(`/workspace/api/${st.id}`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...data(), live }) }).catch(() => null);
       const j = await r?.json().catch(() => null);
       if (!r?.ok) { dirty = true; say(j?.error ?? "Not saved. Check your connection. Your text is still here.", true); return false; }
-      st.version = j.version; if (!dirty) say(live ? "Live article updated" : "Saved"); return true;
+      st.version = j.version; ($("#slug") as HTMLInputElement).placeholder = j.slug; seo(); if (!dirty) say(live ? "Live article updated" : "Saved"); return true;
     })();
     const ok = await saving; saving = null; return ok;
   }
   function touch() { dirty = true; seo(); if (st.live) return say("Changes are not live yet"); say("Not saved yet"); clearTimeout(timer); timer = window.setTimeout(() => save(), 2000); }
   addEventListener("beforeunload", (e) => { if (dirty) e.preventDefault(); });
   addEventListener("keydown", (e) => { if ((e.ctrlKey || e.metaKey) && e.key === "s") { e.preventDefault(); save(st.live); } if (e.key === "Escape" && document.body.classList.contains("focus")) document.body.classList.remove("focus"); });
-  document.querySelectorAll("#composer input,#composer textarea,#composer select").forEach((el) => { if (!["keyword", "at", "note", "correction"].includes(el.id)) el.addEventListener("input", touch); });
+  document.querySelectorAll("#composer input,#composer textarea,#composer select").forEach((el) => { if (!["keyword", "at", "note", "correction", "new-note"].includes(el.id)) el.addEventListener("input", touch); });
   $("#keyword").addEventListener("input", seo);
   async function act(name: string, body: object = {}) {
     if (!st.live && !(await save())) return;
@@ -180,6 +229,39 @@ function start() {
   on("#publish", () => act("publish")); on("#submit", () => act("submit")); on("#changes", () => act("changes", { note: val("#note") }));
   on("#schedule", () => act("schedule", { at: new Date(val("#at")).getTime() })); on("#add-correction", () => act("correction", { note: val("#correction") }));
   on("#update-live", () => save(true)); on("#recheck", async () => { dirty = true; if (await save()) location.reload(); });
+  on("#copy", () => act("copy"));
+  /** For steps that answer in place and do not leave the page. */
+  const send = async (name: string, data: object): Promise<any> => {
+    const r = await fetch(`/workspace/api/${st.id}/${name}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(data) }).catch(() => null);
+    return (await r?.json().catch(() => null)) ?? { error: "That did not work. Check your connection and try again." };
+  };
+  on("#add-note", async () => {
+    const box = $("#new-note") as HTMLTextAreaElement, r = await send("note", { note: box.value }); if (r.error) return say(r.error, true);
+    const li = document.createElement("li"), b = document.createElement("b"), t = document.createElement("span"), p = document.createElement("p");
+    b.textContent = r.name; t.className = "soft"; t.textContent = ` ${r.at}`; p.lang = "hi"; p.textContent = r.body; li.append(b, t, p); $("#notes").append(li); box.value = "";
+  });
+  async function here() {
+    if (document.visibilityState !== "visible") return;
+    const { others = [] } = await send("here", {}), line = $("#others");
+    line.hidden = !others.length; line.textContent = others.length ? `${others.join(", ")} ${others.length === 1 ? "has" : "have"} this article open too. Agree on who edits, because the first save wins.` : "";
+  }
+  void here(); setInterval(here, 60e3);
+
+  /* ---- AI suggestions ---- */
+  const LABELS: Record<string, string> = { headlines: "Headline", seo_title: "Search title", seo_description: "Search description", slug: "Address", tags: "Tags", dek: "Summary line", key_points: "Key points" };
+  const FIELDS: Record<string, string> = { headlines: "#title", seo_title: "#seo-title", seo_description: "#seo-desc", slug: "#slug", tags: "#tags", dek: "#dek", key_points: "#points" };
+  const fill = (key: string, v: string) => { const el = $(FIELDS[key]) as HTMLInputElement; el.value = v; el.dispatchEvent(new Event("input", { bubbles: true })); };
+  document.querySelectorAll<HTMLButtonElement>("[data-assist]").forEach((b) => (b.onclick = async () => {
+    const all = document.querySelectorAll<HTMLButtonElement>("[data-assist]"), box = $("#assist"); all.forEach((x) => (x.disabled = true)); box.textContent = "Thinking";
+    const r = await send("assist", { kind: b.dataset.assist, title: val("#title"), dek: val("#dek"), body: editor.getHTML() }); all.forEach((x) => (x.disabled = false));
+    if (r.error) { box.textContent = r.error; return; }
+    const rows = Object.entries<string | string[]>(r).filter(([k]) => !($(FIELDS[k]) as HTMLInputElement).disabled).flatMap(([k, v]) => (k === "headlines" ? (v as string[]).map((x) => [k, x]) : [[k, k === "tags" ? (v as string[]).join(", ") : Array.isArray(v) ? v.join("\n") : v]])).filter(([, v]) => v);
+    box.replaceChildren(...rows.map(([k, v]) => {
+      const d = document.createElement("div"), l = document.createElement("span"), t = document.createElement("p"), use = document.createElement("button"); d.className = "idea"; l.className = "soft"; l.textContent = LABELS[k]; t.textContent = v; t.lang = k === "slug" ? "en" : "hi"; use.type = "button"; use.className = "quiet"; use.textContent = "Use";
+      use.onclick = () => { fill(k, v); use.textContent = "Used"; }; d.append(l, t, use); return d;
+    }));
+    if (!rows.length) box.textContent = "No suggestions came back. Try again.";
+  }));
   twice("#unpublish", "unpublish"); twice("#delete", "delete");
   on("#focus", () => document.body.classList.toggle("focus"));
   on("#preview", async () => { if (!st.live) await save(); $<HTMLIFrameElement>("#d-preview iframe").src = `/workspace/preview/${st.id}?t=${Date.now()}`; dialog("#d-preview").showModal(); });
@@ -203,16 +285,18 @@ function start() {
 
   /* ---- SEO ---- */
   function seo() {
+    const slug = val("#slug") || ($("#slug") as HTMLInputElement).placeholder;
     const title = val("#seo-title") || val("#title"), desc = val("#seo-desc") || val("#dek"), kw = val("#keyword").trim().toLowerCase(), text = editor.getText(), n = text.split(/\s+/).filter(Boolean).length;
+    $("#count").textContent = `${n} ${n === 1 ? "word" : "words"}, ${Math.max(1, Math.round(n / 200))} min read`;
     $("#n-title").textContent = `${[...title].length}/60`; $("#n-desc").textContent = `${[...desc].length}/155`;
-    $("#s-url").textContent = `${location.host} › news › ${val("#slug")}`; $("#s-title").textContent = title || "शीर्षक"; $("#s-desc").textContent = desc || "यहां ख़बर का सार दिखेगा।";
+    $("#s-url").textContent = `${location.host} › news › ${slug}`; $("#s-title").textContent = title || "शीर्षक"; $("#s-desc").textContent = desc || "यहां ख़बर का सार दिखेगा।";
     const has = (s: string) => s.toLowerCase().includes(kw);
     const first = text.split("\n").find((p) => p.trim()) ?? "", imgs = [...$("#editor").querySelectorAll("img:not(.ProseMirror-separator)")];
     const rows: [boolean, string][] = [
       [[...title].length >= 25 && [...title].length <= 65, "Search title is 25 to 65 characters"], [[...desc].length >= 90 && [...desc].length <= 165, "Description is 90 to 165 characters"],
       ...(kw ? [[has(title), "Phrase is in the title"], [has(desc), "Phrase is in the description"], [has(first), "Phrase is in the first paragraph"]] as [boolean, string][] : []),
       [n >= 150, `${n} words written, 150 or more is better`], [n < 300 || $("#editor").querySelector("h2") !== null, "Long articles have headings"],
-      [val("#points").trim().split("\n").filter(Boolean).length >= 2, "At least two key points"], [!!cover, "Has a cover image"], [imgs.every((i) => i.getAttribute("alt")), "Every image has a description"], [/^[a-z0-9-]{8,70}$/.test(val("#slug")) && !val("#slug").startsWith("draft-"), "Address is short and readable"],
+      [val("#points").trim().split("\n").filter(Boolean).length >= 2, "At least two key points"], [!!cover, "Has a cover image"], [imgs.every((i) => i.getAttribute("alt")), "Every image has a description"], [/^[a-z0-9-]{8,70}$/.test(slug) && !slug.startsWith("draft-"), "Address is short and readable"],
     ];
     $("#seo-checks").replaceChildren(...rows.map(([ok, t]) => { const li = document.createElement("li"); li.className = ok ? "ok" : "todo"; li.textContent = `${ok ? "Done" : "To do"}: ${t}`; return li; }));
   }

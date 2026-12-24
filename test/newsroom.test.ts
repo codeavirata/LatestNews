@@ -1,0 +1,103 @@
+import "./setup.ts";
+import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import { before, test } from "node:test";
+
+/* A pretend Gemini that answers with whatever the test sets. */
+let answer: object = {}, asked = "";
+const gemini = createServer((req, res) => { let b = ""; req.on("data", (d) => (b += d)); req.on("end", () => { asked = b; res.setHeader("content-type", "application/json"); res.end(JSON.stringify({ candidates: [{ finishReason: "STOP", content: { parts: [{ text: JSON.stringify(answer) }] } }] })); }); });
+await new Promise<void>((r) => gemini.listen(0, r)); gemini.unref();
+process.env.GEMINI_BASE_URL = `http://127.0.0.1:${(gemini.address() as { port: number }).port}`;
+
+const { app } = await import("../src/app.tsx");
+const { all, migrate, now, one, run, setSetting } = await import("../src/db.ts");
+const { createArticle, publish, pinned } = await import("../src/lib/content.ts");
+const { createInvite } = await import("../src/lib/auth.ts");
+const { cleanHtml, plain } = await import("../src/lib/text.ts");
+
+const O = "http://localhost:3000", text = `<p>${"यह परीक्षण के लिए लिखा गया वाक्य है। ".repeat(12)}</p>`;
+const post = (p: string, data: Record<string, string> | [string, string][], cookie = "") => app.request(p, { method: "POST", headers: { origin: O, cookie, "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams(data) });
+const json = (m: string, p: string, data: object, cookie: string) => app.request(p, { method: m, headers: { origin: O, cookie, "content-type": "application/json" }, body: JSON.stringify(data) });
+const get = async (p: string, cookie = "") => (await app.request(p, { headers: { cookie } })).text();
+const said = (r: Response) => new URL(r.headers.get("location")!, O).searchParams;
+const article = (title: string, x = {}, extra = {}) => createArticle({ title, body: text, category: "desh", ...x }, { status: "published", published_at: now() - 5000, ...extra });
+const who: Record<string, string> = {}, id: Record<string, number> = {};
+before(async () => {
+  await migrate();
+  for (const role of ["writer", "editor", "admin"] as const) {
+    const r = await post(new URL(await createInvite(`${role}@example.com`, role, null)).pathname, { name: `Test ${role}`, password: "long-password-1", terms: "1" });
+    who[role] = /sid=[^;]+/.exec(r.headers.get("set-cookie") ?? "")![0]; id[role] = (await one("select id from users where role=?", role))!.id;
+  }
+});
+
+test("editors order the home page, and a new lead replaces only the lead", async () => {
+  const a = await article("पहली"), b = await article("दूसरी"), c = await article("तीसरी"), order = (n: number, act: string) => post("/workspace/home/order", { id: String(n), do: act }, who.editor);
+  await order(a, "add"); await order(b, "add"); await order(c, "lead"); assert.deepEqual(await pinned(), [c, a, b]);
+  await order(b, "up"); assert.deepEqual(await pinned(), [c, b, a]);
+  const h = await get("/"); assert.ok(h.indexOf("तीसरी</a>") < h.indexOf("दूसरी</a>") && h.indexOf("दूसरी</a>") < h.indexOf("पहली</a>"));
+  const d = await article("चौथी", { featured: true }, { status: "review" }); assert.deepEqual(await pinned(), [c, b, a], "a draft does not push the live lead away");
+  await publish(d, id.editor); assert.deepEqual(await pinned(), [d, b, a]);
+  // Saving a story from the composer keeps its place.
+  const v = (await one("select version,slug from articles where id=?", b))!;
+  assert.equal((await json("PUT", `/workspace/api/${b}`, { version: v.version, title: "दूसरी", body: text, category: "desh", live: true, featured: false }, who.editor)).status, 200); assert.deepEqual(await pinned(), [d, b, a]);
+  await json("POST", `/workspace/api/${d}/unpublish`, {}, who.editor); assert.deepEqual(await pinned(), [b, a]);
+  assert.equal((await order(a, "add")).status, 303); assert.equal((await post("/workspace/home/order", { id: String(a), do: "lead" }, who.writer)).status, 403);
+});
+test("the breaking line shows, links and goes away", async () => {
+  const a = await article("बड़ी ख़बर", { slug: "badi" });
+  await post("/workspace/home/breaking", { text: "अभी की <b>ख़बर", article: String(a), hours: "2" }, who.editor);
+  assert.match(await get("/latest"), /class="flash".*href="\/news\/badi">अभी की &lt;b&gt;ख़बर/s);
+  await setSetting("breaking_until", String(now() - 1)); assert.ok(!(await get("/")).includes('class="flash"'));
+});
+test("an assignment becomes an article and finishes when it is live", async () => {
+  await post("/workspace/planner", { title: "बाज़ार भाव", details: "मंडी के दाम", category: "karobar", who: String(id.writer), due: "2020-01-01" }, who.editor);
+  const j = (await one("select * from assignments"))!; assert.equal(j.assignee_id, id.writer); assert.match(await get("/workspace", who.editor), /1 assignment past the due date/); assert.match(await get("/workspace", who.writer), /बाज़ार भाव/);
+  const r = await post(`/workspace/planner/${j.id}`, { do: "start" }, who.writer), n = Number(r.headers.get("location")!.split("/").pop());
+  const a = (await one("select * from articles where id=?", n))!; assert.equal(a.author_id, id.writer); assert.equal(a.category, "karobar"); assert.equal((await one("select body from notes where article_id=?", n))!.body, "मंडी के दाम");
+  // Until someone writes an address, it follows the headline.
+  await json("PUT", `/workspace/api/${n}`, { version: a.version, title: "मंडी भाव", body: text, category: "karobar", slug: "" }, who.writer); assert.equal((await one("select slug from articles where id=?", n))!.slug, "mandi-bhav");
+  await post(`/workspace/planner/${j.id}`, { do: "delete" }, who.writer); assert.ok(await one("select 1 from assignments where id=?", j.id), "writers cannot remove assignments");
+  await run("update articles set body=? where id=?", text, n); await publish(n, id.editor); assert.equal((await one("select done from assignments where id=?", j.id))!.done, 1);
+});
+test("sections can be added, renamed and deleted only when empty", async () => {
+  const add = (slug: string) => post("/admin/sections", { name: "मौसम", slug, blurb: "" }, who.admin);
+  for (const s of ["latest", "desh", "news", "Bad-1"]) assert.ok(said(await add(s)).get("err"), s);
+  assert.ok(said(await add("mausam")).get("ok")); assert.equal((await app.request("/mausam")).status, 200); assert.match(await get("/"), /href="\/mausam"/);
+  await post("/admin/sections/mausam", { name: "मौसम समाचार", do: "save" }, who.admin); assert.match(await get("/latest"), /मौसम समाचार/);
+  const a = await article("बारिश", { category: "mausam" }); assert.ok(said(await post("/admin/sections/mausam", { do: "delete" }, who.admin)).get("err"));
+  await post("/workspace/bulk", { do: "move", to: "desh", id: String(a) }, who.editor); assert.ok(said(await post("/admin/sections/mausam", { do: "delete" }, who.admin)).get("ok")); assert.equal((await app.request("/mausam")).status, 404);
+});
+test("tags are joined and stay searchable", async () => {
+  const a = await article("क्रिकेट", { tags: ["बीसीसीआई", "BCCI"] });
+  await post("/workspace/tags", { tag: "BCCI", to: "बीसीसीआई", do: "rename" }, who.editor); assert.equal((await one("select tags from articles where id=?", a))!.tags, '["बीसीसीआई"]');
+  await post("/workspace/tags", { tag: "बीसीसीआई", to: "बोर्ड", do: "rename" }, who.editor); assert.match(await get("/search?q=बोर्ड"), /क्रिकेट/);
+});
+test("bulk publishing keeps the checks", async () => {
+  const good = await article("तैयार", {}, { status: "review" }), short = await createArticle({ title: "छोटी", body: "<p>कम</p>", category: "desh" });
+  const r = said(await post("/workspace/bulk", [["do", "publish"], ["back", "//evil.example"], ["id", String(good)], ["id", String(short)]], who.editor));
+  assert.equal(r.get("ok"), "1 article published."); assert.match(r.get("err")!, /1 not published.*too short/);
+  assert.equal((await one("select status from articles where id=?", short))!.status, "draft");
+});
+test("notes, presence and copies", async () => {
+  const n = await article("मसौदा", { author_id: id.writer }, { status: "draft" }), act = (a: string, d: object, w: string) => json("POST", `/workspace/api/${n}/${a}`, d, who[w]);
+  assert.equal((await act("note", { note: "<i>जांच" }, "editor")).status, 200); assert.match(await get(`/workspace/edit/${n}`, who.writer), /&lt;i&gt;जांच/);
+  await act("here", {}, "editor"); assert.deepEqual(await (await act("here", {}, "writer")).json(), { others: ["Test editor"] });
+  const c = Number(((await (await act("copy", {}, "writer")).json()) as any).go.split("/").pop()), copy = (await one("select * from articles where id=?", c))!; assert.equal(copy.status, "draft"); assert.equal(copy.author_id, id.writer); assert.equal(copy.published_at, null);
+  const ai = await article("मशीन", {}, { status: "review", origin: "ai" }); assert.equal((await json("POST", `/workspace/api/${ai}/copy`, {}, who.editor)).status, 409);
+  await act("delete", {}, "editor"); assert.equal((await all("select 1 from notes where article_id=?", n)).length, 0);
+  assert.equal((await json("POST", `/workspace/api/${ai}/note`, { note: "x" }, who.writer)).status, 403);
+});
+test("AI suggestions come back clean and change nothing", async () => {
+  const n = await article("सुझाव", { author_id: id.writer }, { status: "draft" }), ask = (d: object) => json("POST", `/workspace/api/${n}/assist`, { title: "सुझाव", dek: "", body: text, ...d }, who.writer);
+  answer = { seo_title: "<b>शीर्षक</b>", seo_description: "सार", slug: "My New Slug!", tags: ["एक", ""] };
+  assert.deepEqual(await (await ask({ kind: "search" })).json(), { seo_title: "शीर्षक", seo_description: "सार", slug: "my-new-slug", tags: ["एक"] }); assert.match(asked, /परीक्षण/);
+  assert.equal((await ask({ kind: "search", body: "<p>कम</p>" })).status, 422); assert.equal((await ask({ kind: "constructor" })).status, 400);
+  assert.equal((await one("select seo_title from articles where id=?", n))!.seo_title, "");
+  await setSetting("agent_daily_calls", "1"); assert.match(((await (await ask({ kind: "headlines" })).json()) as any).error, /Daily limit/);
+});
+test("only YouTube's player and clean tables pass the filter", () => {
+  const good = '<iframe src="https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ" title="x"></iframe>'; assert.equal(cleanHtml(good), good);
+  for (const src of ["https://evil.example/embed/dQw4w9WgXcQ", "javascript:alert(1)", "https://www.youtube-nocookie.com/embed/../x", "//www.youtube-nocookie.com/embed/dQw4w9WgXcQ"]) assert.equal(cleanHtml(`<iframe src="${src}"></iframe>`), "", src);
+  assert.equal(cleanHtml('<table style="x" onclick="y"><tbody><tr><td colspan="2" style="z"><p>क</p></td></tr></tbody></table>'), '<table><tbody><tr><td colspan="2"><p>क</p></td></tr></tbody></table>');
+  assert.equal(plain("<table><tr><td>10</td><td>20</td></tr></table>"), "10\n20");
+});

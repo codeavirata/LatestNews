@@ -40,10 +40,14 @@ test("ads and ads.txt appear only after a publisher ID is set", async () => {
 });
 test("staff pages are closed to others", async () => {
   assert.equal((await app.request("/admin")).status, 302);
-  for (const p of ["/admin", "/admin/users", "/admin/backup/full.json", "/admin/agent"]) { assert.equal((await app.request(p, { headers: { cookie: who.editor } })).status, 403, p); assert.equal((await app.request(p, { headers: { cookie: who.admin } })).status, 200, p); }
-  for (const p of ["/admin/ads", "/admin/settings", "/admin/audit", "/admin/email", "/admin/messages", "/admin/newsletter", "/admin/backup", "/admin/backup/articles.csv"]) assert.equal((await app.request(p, { headers: { cookie: who.admin } })).status, 200, p);
-  for (const p of ["/workspace", "/workspace/media", "/workspace/series"]) assert.equal((await app.request(p, { headers: { cookie: who.editor } })).status, 200, p);
-  assert.equal((await app.request("/workspace/series", { headers: { cookie: who.writer } })).status, 403);
+  for (const p of ["/admin/analytics", "/admin/users", "/admin/backup/full.json", "/admin/agent"]) { assert.equal((await app.request(p, { headers: { cookie: who.editor } })).status, 403, p); assert.equal((await app.request(p, { headers: { cookie: who.admin } })).status, 200, p); }
+  for (const p of ["/admin/analytics?days=90", "/admin/sections", "/admin/ads", "/admin/settings", "/admin/audit", "/admin/email", "/admin/messages", "/admin/newsletter", "/admin/backup", "/admin/backup/articles.csv"]) assert.equal((await app.request(p, { headers: { cookie: who.admin } })).status, 200, p);
+  for (const p of ["/workspace", "/workspace/articles?needs=numbers&sort=reads&by=desk", "/workspace/planner", "/workspace/home", "/workspace/tags", "/workspace/media", "/workspace/series"]) assert.equal((await app.request(p, { headers: { cookie: who.editor } })).status, 200, p);
+  for (const p of ["/workspace/series", "/workspace/home", "/workspace/tags"]) assert.equal((await app.request(p, { headers: { cookie: who.writer } })).status, 403, p);
+  for (const p of ["/workspace", "/workspace/articles", "/workspace/planner"]) assert.equal((await app.request(p, { headers: { cookie: who.writer } })).status, 200, p);
+  assert.equal((await post("/workspace/bulk", { do: "publish", id: "1" }, who.writer)).status, 403);
+  assert.equal((await app.request("/admin", { headers: { cookie: who.admin } })).headers.get("location"), "/workspace");
+  assert.equal((await app.request("/workspace?status=review", { headers: { cookie: who.editor } })).headers.get("location"), "/workspace/articles?status=review");
 });
 test("forms sent from another site are refused", async () => assert.equal((await post("/logout", {}, who.admin, "https://evil.example")).status, 403));
 test("write, review, publish, correct", async () => {

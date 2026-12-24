@@ -1,19 +1,23 @@
 import { Hono, type Context } from "hono";
 import { all, audit, categories, now, one, run, settings, type Row } from "../db.ts";
 import type { Env } from "../types.ts";
-import { atLeast, requireRole } from "../lib/auth.ts";
-import { blockers, createArticle, fullArticle, publish, runChecks, saveArticle, snapshot, wouldBlock, type ArticleInput } from "../lib/content.ts";
-import { parseList, slugify } from "../lib/text.ts";
+import { atLeast, limited, requireRole } from "../lib/auth.ts";
+import { config } from "../config.ts";
+import { assist, canAssist } from "../agent/assist.ts";
+import { blockers, createArticle, fullArticle, listPublished, publish, removeArticle, runChecks, saveArticle, search, snapshot, unpublish, wouldBlock, type ArticleInput } from "../lib/content.ts";
+import { dayKey, parseList, plain, slugify } from "../lib/text.ts";
 import { articlePage } from "./public.tsx";
 import { asset } from "../views/layout.tsx";
 import { Desk, Field, STATUS, when } from "../views/admin-layout.tsx";
 import { Pick } from "../views/form.tsx";
 import { page } from "../views/render.ts";
+import { body, go, notes, num } from "./helpers.ts";
 
 export const workspace = new Hono<Env>();
 workspace.use("/workspace/*", requireRole("writer"));
-workspace.use("/workspace", requireRole("writer"));
 
+/** The address of an article that has no headline yet. */
+const PLACEHOLDER = /^draft-[a-z0-9]{8}$/;
 /** Writers reach their own work until it is published. Editors reach everything. */
 const mayEdit = (u: Row, a: Row) => atLeast(u, "editor") || (a.author_id === u.id && a.origin === "human" && ["draft", "review", "changes"].includes(a.status));
 async function load(c: Context<Env>) {
@@ -21,25 +25,68 @@ async function load(c: Context<Env>) {
   return a && mayEdit(c.get("user")!, a) ? a : null;
 }
 
-workspace.get("/workspace", async (c) => {
-  const u = c.get("user")!, st = c.req.query("status") ?? "", q = (c.req.query("q") ?? "").trim();
+const NEEDS: Record<string, [string, string]> = {
+  cover: ["No cover image", "a.cover_id is null"], search: ["No search description", "a.seo_description=''"], numbers: ["Numbers to check", "json_array_length(a.checks,'$.numbers')>0"], ai: ["AI drafts", "a.origin='ai'"],
+};
+const SORTS: Record<string, [string, string]> = { changed: ["Last changed", "a.updated_at desc"], published: ["Last published", "a.published_at desc"], reads: ["Most read, 30 days", "reads desc"], title: ["Headline", "a.title"] };
+const PER = 50;
+workspace.get("/workspace/articles", async (c) => {
+  const u = c.get("user")!, editor = atLeast(u, "editor"), get = (k: string) => (c.req.query(k) ?? "").trim();
+  const st = Object.hasOwn(STATUS, get("status")) ? get("status") : "", q = get("q"), sec = get("section"), by = editor ? get("by") : "me", needs = Object.hasOwn(NEEDS, get("needs")) ? get("needs") : "", sort = Object.hasOwn(SORTS, get("sort")) ? get("sort") : "changed", at = Math.max(1, parseInt(get("page")) || 1);
   const where = ["1=1"], args: any[] = [];
-  if (!atLeast(u, "editor")) { where.push("a.author_id=?"); args.push(u.id); }
-  if (STATUS[st]) { where.push("a.status=?"); args.push(st); }
-  if (q) { where.push("a.title like ?"); args.push(`%${q}%`); }
-  const rows = await all(`select a.id,a.title,a.status,a.origin,a.updated_at,a.publish_at,a.is_sample,a.checks,c.name cat,u.name author from articles a join categories c on c.slug=a.category left join users u on u.id=a.author_id where ${where.join(" and ")} order by a.updated_at desc limit 100`, ...args);
-  const counts = Object.fromEntries((await all(`select status,count(*) n from articles ${atLeast(u, "editor") ? "" : "where author_id=" + Number(u.id)} group by status`)).map((r) => [r.status, r.n]));
-  const s = await settings();
-  return page(c, <Desk title={st === "review" ? "Review" : "Articles"} path={st === "review" ? "/workspace?status=review" : "/workspace"} user={u} actions={<form method="post" action="/workspace/new"><button>New article</button></form>}>
-      <div className="bar"><nav className="tabs"><a href="/workspace" aria-current={!st ? "page" : undefined}>All</a>{Object.entries(STATUS).map(([k, v]) => <a href={`/workspace?status=${k}`} aria-current={st === k ? "page" : undefined}>{v} <span className="soft">{counts[k] ?? 0}</span></a>)}</nav>
-        <form><input type="search" name="q" defaultValue={q} placeholder="Find by headline" aria-label="Find by headline" />{st && <input type="hidden" name="status" value={st} />}</form></div>
-      {rows.length ? <div className="scroll"><table><thead><tr><th>Headline</th><th>Status</th><th>Section</th><th>By</th><th>Changed</th></tr></thead><tbody>
-        {rows.map((a) => { const k = JSON.parse(a.checks || "{}"); return <tr>
-          <td lang="hi"><a href={`/workspace/edit/${a.id}`}><b>{a.title || "(No headline)"}</b></a>{a.is_sample ? <span className="chip">Sample</span> : null}{k.tooClose && <span className="chip bad">Too close to a source</span>}{k.numbers?.length > 0 && <span className="chip warn">Check numbers</span>}</td>
-          <td>{STATUS[a.status]}{a.status === "scheduled" && <span className="soft"> {when(a.publish_at)}</span>}</td><td lang="hi">{a.cat}</td><td>{a.origin === "ai" ? "AI draft" : a.author ?? s.desk_name}</td><td>{when(a.updated_at)}</td></tr>; })}
-      </tbody></table></div> : <p>{st === "review" ? "Nothing is waiting for review." : "No articles here yet."}</p>}
+  if (by === "me") { where.push("a.author_id=?"); args.push(u.id); } else if (by === "desk") where.push("a.author_id is null"); else if (Number(by)) { where.push("a.author_id=?"); args.push(Number(by)); }
+  if (sec) { where.push("a.category=?"); args.push(sec); }
+  if (needs) where.push(NEEDS[needs][1]);
+  // Not LIKE: Cloudflare caps its patterns at 50 bytes, which is about 15 Hindi letters.
+  if (q) { where.push("instr(lower(a.title),lower(?))>0"); args.push(q); }
+  const counts = Object.fromEntries((await all(`select a.status,count(*) n from articles a where ${where.join(" and ")} group by a.status`, ...args)).map((r) => [r.status, r.n]));
+  if (st) { where.push("a.status=?"); args.push(st); }
+  const rows = await all(`select a.id,a.title,a.status,a.origin,a.updated_at,a.published_at,a.publish_at,a.is_sample,a.featured,a.checks,c.name cat,u.name author,(select coalesce(sum(count),0) from views v where v.article_id=a.id and v.day>=?) reads
+    from articles a join categories c on c.slug=a.category left join users u on u.id=a.author_id where ${where.join(" and ")} order by ${SORTS[sort][1]}, a.id desc limit ? offset ?`, dayKey(now() - 29 * 864e5), ...args, PER + 1, (at - 1) * PER);
+  const s = await settings(), cats = await categories(), people = editor ? await all("select id,name from users where role<>'reader' order by name") : [];
+  const link = (x: Record<string, string | number>) => { const p = new URLSearchParams(Object.entries({ status: st, q, section: sec, by: editor ? by : "", needs, sort: sort === "changed" ? "" : sort, ...x }).filter(([, v]) => v).map(([k, v]) => [k, String(v)])); return `/workspace/articles${p.size ? `?${p}` : ""}`; };
+  const here = link({ page: at > 1 ? at : "" });
+  return page(c, <Desk title={st === "review" ? "Review" : "Articles"} path={st === "review" ? "/workspace/articles?status=review" : "/workspace/articles"} user={u} {...notes(c)} actions={<form method="post" action="/workspace/new"><button>New article</button></form>}>
+      <nav className="tabs" aria-label="Status"><a href={link({ status: "" })} aria-current={!st ? "page" : undefined}>All</a>{Object.entries(STATUS).map(([k, v]) => <a key={k} href={link({ status: k })} aria-current={st === k ? "page" : undefined}>{v} <span className="soft">{counts[k] ?? 0}</span></a>)}</nav>
+      <form className="filters" data-auto>
+        {st && <input type="hidden" name="status" value={st} />}
+        <input type="search" name="q" defaultValue={q} placeholder="Find by headline" aria-label="Find by headline" />
+        <select name="section" defaultValue={sec} aria-label="Section" lang="hi"><option value="" lang="en">All sections</option>{cats.map((x) => <option key={x.slug} value={x.slug}>{x.name}</option>)}</select>
+        {editor && <select name="by" defaultValue={by} aria-label="Byline"><option value="">Everyone</option><option value="me">Me</option><option value="desk">News desk</option>{people.filter((p) => p.id !== u.id).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select>}
+        <select name="needs" defaultValue={needs} aria-label="Show only"><option value="">No other filter</option>{Object.entries(NEEDS).map(([k, v]) => <option key={k} value={k}>{v[0]}</option>)}</select>
+        <select name="sort" defaultValue={sort} aria-label="Order">{Object.entries(SORTS).map(([k, v]) => <option key={k} value={k}>{v[0]}</option>)}</select>
+        <button className="quiet">Show</button>
+      </form>
+      {rows.length ? <form method="post" action="/workspace/bulk"><input type="hidden" name="back" value={here} />
+        <div className="scroll"><table><thead><tr>{editor && <th className="tick"><input type="checkbox" data-all aria-label="Select all" /></th>}<th>Headline</th><th>Status</th><th>Section</th><th>By</th><th className="n nowrap">Reads, 30 days</th><th>Changed</th></tr></thead><tbody>
+        {rows.slice(0, PER).map((a) => { const k = JSON.parse(a.checks || "{}"); return <tr key={a.id}>
+          {editor && <td className="tick"><input type="checkbox" name="id" value={a.id} aria-label={`Select ${a.title || "article"}`} /></td>}
+          <td lang="hi"><a href={`/workspace/edit/${a.id}`}><b>{a.title || "(No headline)"}</b></a>{a.featured > 0 && a.status === "published" ? <span className="chip">{a.featured === 1 ? "Lead" : `Home, place ${a.featured}`}</span> : null}{a.is_sample ? <span className="chip">Sample</span> : null}{k.tooClose && <span className="chip bad">Too close to a source</span>}{k.numbers?.length > 0 && <span className="chip warn">Check numbers</span>}</td>
+          <td>{STATUS[a.status]}{a.status === "scheduled" && <span className="soft"> {when(a.publish_at)}</span>}</td><td lang="hi">{a.cat}</td><td className="nowrap">{a.origin === "ai" ? "AI draft" : a.author ?? s.desk_name}</td><td className="n">{num(a.reads)}</td><td className="nowrap">{when(a.updated_at)}</td></tr>; })}
+        </tbody></table></div>
+        {editor && <div className="filters bulk"><span>With the selected articles:</span><button className="quiet" name="do" value="publish">Publish</button><button className="quiet" name="do" value="unpublish">Unpublish</button><button className="quiet" name="do" value="no_ads">Turn ads off</button>
+          <select name="to" aria-label="Section to move to" lang="hi">{cats.map((x) => <option key={x.slug} value={x.slug}>{x.name}</option>)}</select><button className="quiet" name="do" value="move">Move to section</button></div>}
+      </form> : <p>{q || sec || needs || (editor && by) ? "No article matches these filters." : st === "review" ? "Nothing is waiting for review." : "No articles here yet."}</p>}
+      {(at > 1 || rows.length > PER) && <p className="acts">{at > 1 && <a className="button quiet" href={link({ page: at - 1 })}>Previous</a>}{rows.length > PER && <a className="button quiet" href={link({ page: at + 1 })}>Next</a>}</p>}
     </Desk>,
   );
+});
+workspace.post("/workspace/bulk", requireRole("editor"), async (c) => {
+  const b = await body(c), u = c.get("user")!, act = b.get("do"), to = b.get("to"), asked = b.get("back"), back = /^\/workspace\/articles(\?|$)/.test(asked) ? asked : "/workspace/articles";
+  const ids = [...new Set(b.list("id").map(Number))].filter(Boolean).slice(0, PER);
+  if (!ids.length) return go(c, back, "", "Select at least one article first.");
+  if (act === "move" && !(await categories()).some((x) => x.slug === to)) return go(c, back, "", "Choose a section.");
+  let done = 0; const left: string[] = [];
+  for (const id of ids) {
+    const a = await one("select id,title,status from articles where id=?", id); if (!a) continue;
+    if (act === "publish") { if (a.status === "published") continue; const why = await publish(id, u.id); if (why.length) { left.push(`${a.title || "(No headline)"}: ${why[0]}`); continue; } }
+    else if (act === "unpublish") { if (a.status !== "published") continue; await unpublish(id, u.id); }
+    else if (act === "move" || act === "no_ads") { await run(`update articles set ${act === "move" ? "category=?" : "no_ads=?"},version=version+1 where id=?`, act === "move" ? to : 1, id); await audit(u.id, `article.${act}`, `article:${id}`, act === "move" ? to : ""); }
+    else return go(c, back);
+    done++;
+  }
+  const word = { publish: "published", unpublish: "unpublished", move: "moved", no_ads: "now without ads" }[act];
+  return go(c, back, `${done} ${done === 1 ? "article" : "articles"} ${word}.`, left.length ? `${left.length} not published. ${left.slice(0, 5).join(" ")}` : "");
 });
 workspace.post("/workspace/new", async (c) => {
   const u = c.get("user")!;
@@ -56,22 +103,26 @@ workspace.get("/workspace/edit/:id", async (c) => {
   const items = a.cluster_id && editor ? await all("select outlet,title,url,page_status from items where cluster_id=? order by outlet", a.cluster_id) : [];
   const k = a.cluster_id ? await runChecks(a.id) : {} as any;
   const extra = JSON.parse(a.checks || "{}");
+  const talk = await all("select n.*,u.name from notes n left join users u on u.id=n.user_id where n.article_id=? order by n.id", a.id);
   const state = { id: a.id, version: a.version, status: a.status, body: a.body, live: a.status === "published", cover: a.cover_id };
-  return page(c, <Desk title="Edit article" path="/workspace" user={u} wide actions={<>
+  return page(c, <Desk title="Edit article" path="/workspace/articles" user={u} wide actions={<>
       <span id="saved" role="status" className="soft">{STATUS[a.status]}</span>
       <button type="button" className="quiet" id="focus">Focus</button><button type="button" className="quiet" id="history">History</button><button type="button" className="quiet" id="preview">Mobile preview</button>
       {a.status === "published" ? <><a className="button quiet" href={`/news/${a.slug}`} target="_blank">View</a><button type="button" id="update-live">Update live article</button></>
         : editor ? <button type="button" id="publish">Publish</button> : a.status === "review" ? <span>Waiting for review</span> : <button type="button" id="submit">Send for review</button>}
     </>}>
       {a.review_note && <p className="msg"><b>Note from review:</b> {a.review_note}</p>}
+      <p className="msg" id="others" role="status" hidden></p>
       <div className="composer" id="composer" data-state={JSON.stringify(state)}>
         <section className="write" lang="hi">
           <textarea id="title" rows={1} placeholder="शीर्षक" aria-label="Headline" defaultValue={a.title} />
           <textarea id="dek" rows={1} placeholder="एक पंक्ति में ख़बर का सार" aria-label="Summary line" defaultValue={a.dek} />
           <div className="tools" role="toolbar" aria-label="Formatting" lang="en">
-            {[["undo", "Undo"], ["redo", "Redo"], ["bold", "Bold"], ["italic", "Italic"], ["h2", "Heading"], ["h3", "Subheading"], ["ul", "List"], ["quote", "Quote"], ["link", "Link"], ["image", "Image"]].map(([d, l]) => <button type="button" data-cmd={d}>{l}</button>)}
+            {[["undo", "Undo"], ["redo", "Redo"], ["bold", "Bold"], ["italic", "Italic"], ["h2", "Heading"], ["h3", "Subheading"], ["ul", "List"], ["quote", "Quote"], ["link", "Link"], ["image", "Image"], ["video", "Video"], ["table", "Table"], ["also", "Also read"]].map(([d, l]) => <button type="button" data-cmd={d}>{l}</button>)}
           </div>
+          <div className="tools" id="table-tools" role="toolbar" aria-label="Table" lang="en" hidden>{[["row+", "Add row"], ["col+", "Add column"], ["row-", "Remove row"], ["col-", "Remove column"], ["table-", "Remove table"]].map(([d, l]) => <button key={d} type="button" data-table={d}>{l}</button>)}</div>
           <div id="editor"></div>
+          <p id="count" className="soft" lang="en"></p>
         </section>
         <aside className="panel">
           {items.length > 0 && <details open><summary>Sources and checks</summary>
@@ -85,6 +136,16 @@ workspace.get("/workspace/edit/:id", async (c) => {
             {extra.single?.length > 0 && <><p><b>Left out, only one outlet reported it</b></p><ul lang="hi">{extra.single.map((d: string) => <li>{d}</li>)}</ul></>}
             <button type="button" className="quiet" id="recheck">Save and check again</button>
           </details>}
+          <details><summary>AI suggestions</summary>
+            {config.geminiKey ? <><p className="soft">Reads the text as it is now and suggests. Nothing changes until you press Use. The text goes to Google Gemini, and on its free plan Google may use it, so leave out anything confidential.</p>
+              <div className="acts"><button type="button" className="quiet" data-assist="headlines">Headlines</button><button type="button" className="quiet" data-assist="search">Search text and tags</button><button type="button" className="quiet" data-assist="summary">Summary and key points</button></div>
+              <div id="assist" role="status"></div></> : <p className="soft">Available once the Gemini key is set on the server.</p>}
+          </details>
+          <details open={talk.length > 0}><summary>Team notes{talk.length > 0 && ` (${talk.length})`}</summary>
+            <p className="soft">Only staff who can open this article see these.</p>
+            <ul className="plain talk" id="notes">{talk.map((n) => <li key={n.id}><b>{n.name ?? "Former member"}</b> <span className="soft">{when(n.created_at)}</span><p lang="hi">{n.body}</p></li>)}</ul>
+            <div className="field"><label htmlFor="new-note">Add a note</label><textarea id="new-note" lang="hi" rows={2} maxLength={2000}></textarea></div><button type="button" className="quiet" id="add-note">Add note</button>
+          </details>
           <details open><summary>Article</summary>
             <Pick id="category" label="Section" lang="hi" value={a.category} options={cats.map((x) => [x.slug, x.name])} />
             {editor && (a.origin === "ai" ? <p className="soft">Byline: the news desk. AI drafts do not carry a person's name.</p> : <Pick id="author" label="Byline" value={a.author_id} options={[["", "News desk"], ...people.map((x): [number, string] => [x.id, x.name])]} />)}
@@ -92,13 +153,13 @@ workspace.get("/workspace/edit/:id", async (c) => {
             <div className="field"><label htmlFor="tags">Tags, separated by commas</label><input id="tags" lang="hi" defaultValue={parseList(a.tags).join(", ")} /></div>
             <div className="field"><label htmlFor="points">Key points, one per line</label><textarea id="points" lang="hi" rows={4} defaultValue={parseList(a.key_points).join("\n")} /></div>
             <div className="field"><span className="label">Cover image</span><div id="cover">{a.cover_id ? <img src={`/media/${a.cover_id}`} alt="" /> : null}</div><button type="button" className="quiet" id="pick-cover">Choose cover</button> <button type="button" className="quiet" id="drop-cover" hidden={!a.cover_id}>Remove</button></div>
-            {editor && <><label className="toggle"><input type="checkbox" id="featured" defaultChecked={!!a.featured} /><span>Lead story on the home page</span></label><label className="toggle"><input type="checkbox" id="no-ads" defaultChecked={!!a.no_ads} /><span>No ads on this article</span></label></>}
+            {editor && <><label className="toggle"><input type="checkbox" id="featured" defaultChecked={a.featured === 1} /><span>Lead story on the home page</span></label><label className="toggle"><input type="checkbox" id="no-ads" defaultChecked={!!a.no_ads} /><span>No ads on this article</span></label></>}
           </details>
           <details open><summary>SEO</summary>
             <div className="field"><label htmlFor="keyword">Main search phrase</label><input id="keyword" lang="hi" /><span className="soft">Used only for the checks below.</span></div>
             <div className="field"><label htmlFor="seo-title">Search title <output id="n-title"></output></label><input id="seo-title" lang="hi" defaultValue={a.seo_title} /></div>
             <div className="field"><label htmlFor="seo-desc">Search description <output id="n-desc"></output></label><textarea id="seo-desc" lang="hi" rows={3} defaultValue={a.seo_description} /></div>
-            <div className="field"><label htmlFor="slug">Address</label><input id="slug" defaultValue={a.slug} disabled={!!a.published_at} /><span className="soft">{a.published_at ? "Fixed after first publishing, so links keep working." : "Short English words joined by hyphens."}</span></div>
+            <div className="field"><label htmlFor="slug">Address</label><input id="slug" defaultValue={PLACEHOLDER.test(a.slug) ? "" : a.slug} placeholder={a.slug} disabled={!!a.published_at} /><span className="soft">{a.published_at ? "Fixed after first publishing, so links keep working." : "Short English words joined by hyphens. Left empty, it is made from the headline."}</span></div>
             <div className="serp" lang="hi"><span id="s-url"></span><b id="s-title"></b><span id="s-desc"></span></div>
             <ul id="seo-checks" className="plain"></ul>
           </details>
@@ -109,11 +170,13 @@ workspace.get("/workspace/edit/:id", async (c) => {
           {editor && a.status === "published" && <details><summary>Corrections</summary>
             <div className="field"><label htmlFor="correction">What was wrong and what changed (readers see this)</label><textarea id="correction" lang="hi" rows={3}></textarea></div><button type="button" className="quiet" id="add-correction">Add correction</button>
             <hr /><button type="button" className="quiet" id="unpublish">Unpublish</button></details>}
+          {a.origin === "human" && <details><summary>Copy</summary><p className="soft">Starts a new draft with the same text. Handy for daily rates, scores and forecasts.</p><button type="button" className="quiet" id="copy">Copy to a new draft</button></details>}
           {(editor || a.status === "draft") && a.status !== "published" && <details><summary>Delete</summary><p className="soft">Removes the article and its history for good.</p><button type="button" className="quiet danger" id="delete">Delete article</button></details>}
         </aside>
       </div>
       <dialog id="d-preview" className="phone"><form method="dialog"><button className="quiet">Close</button></form><iframe title="Mobile preview"></iframe></dialog>
       <dialog id="d-history"><form method="dialog"><h2>History</h2><button className="quiet">Close</button></form><div className="hist"><ul className="plain" id="versions"></ul><div id="v-body" lang="hi"><p className="soft">Choose a version to read it.</p></div></div></dialog>
+      <dialog id="d-find"><form method="dialog"><h2>Add an “also read” link</h2><button className="quiet">Close</button></form><div className="field"><label htmlFor="find-q">Find a live article</label><input id="find-q" type="search" lang="hi" /></div><ul className="plain lines" id="find-list" lang="hi"></ul></dialog>
       <ImageDialog />
       <script src={asset("/js/editor.js")} defer></script>
     </Desk>,
@@ -139,7 +202,7 @@ const ImageDialog = () => (
 const input = (b: any, a: Row, editor: boolean): ArticleInput => ({
   title: String(b.title ?? ""), dek: String(b.dek ?? ""), body: String(b.body ?? ""), key_points: Array.isArray(b.key_points) ? b.key_points.map(String) : [], category: String(b.category ?? a.category),
   series_id: Number(b.series_id) || null, cover_id: Number(b.cover_id) || null, tags: Array.isArray(b.tags) ? b.tags.map(String) : [], seo_title: String(b.seo_title ?? ""), seo_description: String(b.seo_description ?? ""), slug: String(b.slug ?? ""),
-  author_id: a.origin === "ai" ? null : editor ? Number(b.author_id) || null : a.author_id, featured: editor ? !!b.featured : !!a.featured, no_ads: editor ? !!b.no_ads : !!a.no_ads,
+  author_id: a.origin === "ai" ? null : editor ? Number(b.author_id) || null : a.author_id, featured: editor ? !!b.featured : a.featured === 1, no_ads: editor ? !!b.no_ads : !!a.no_ads,
 });
 workspace.put("/workspace/api/:id", async (c) => {
   const u = c.get("user")!, a = await load(c), b = ((await c.req.json().catch(() => null)) ?? {}) as any;
@@ -156,7 +219,6 @@ workspace.put("/workspace/api/:id", async (c) => {
   }
   const v = await saveArticle(a.id, i, Number(b.version), u.id);
   if (v === null) return c.json({ error: "Someone else saved this article after you opened it. Copy your changes, then reload." }, 409);
-  if (i.featured) await run("update articles set featured=0 where id<>? and featured=1", a.id);
   if (a.status === "published") await audit(u.id, "article.update_live", `article:${a.id}`);
   return c.json({ version: v, slug: (await one("select slug from articles where id=?", a.id))!.slug });
 });
@@ -172,12 +234,32 @@ workspace.post("/workspace/api/:id/:act", async (c) => {
     const why = await blockers(a.id); if (why.length) return no(why.join(" "));
     await set("review"); return c.json({ go: "/workspace" });
   }
+  if (act === "note") {
+    const text = String(b.note ?? "").trim().slice(0, 2000); if (!text) return no("Write the note first.", 400);
+    await run("insert into notes(article_id,user_id,body,created_at) values(?,?,?,?)", a.id, u.id, text, now());
+    return c.json({ name: u.name, at: when(now()), body: text });
+  }
+  // Says who else has the article open, so two people do not write over each other.
+  if (act === "here") {
+    await run("insert into editing(article_id,user_id,at) values(?,?,?) on conflict(article_id,user_id) do update set at=excluded.at", a.id, u.id, now());
+    await run("delete from editing where at<?", now() - 150e3);
+    return c.json({ others: (await all("select u.name from editing e join users u on u.id=e.user_id where e.article_id=? and e.user_id<>?", a.id, u.id)).map((r) => r.name) });
+  }
+  if (act === "copy") {
+    if (a.origin !== "human") return no("An AI draft cannot be copied, because its source checks would be lost.", 409);
+    const id = await createArticle({ ...a, slug: "", key_points: parseList(a.key_points), tags: parseList(a.tags), no_ads: !!a.no_ads, featured: false, author_id: editor ? a.author_id : u.id } as any, { user_id: u.id });
+    await audit(u.id, "article.copy", `article:${id}`, `from article:${a.id}`); return c.json({ go: `/workspace/edit/${id}` });
+  }
+  if (act === "assist") {
+    const kind = String(b.kind), text = { title: String(b.title ?? "").slice(0, 300), dek: String(b.dek ?? "").slice(0, 500), body: String(b.body ?? "").slice(0, 60000) };
+    if (!canAssist(kind)) return no("Unknown suggestion.", 400);
+    if (plain(text.body).length < 200) return no("Write at least 200 characters first, so there is something to go on.");
+    if (await limited(`assist:${u.id}`, 30, 3600e3)) return no("That is 30 suggestions in an hour. Try again later.");
+    try { return c.json(await assist(kind, text)); } catch (e) { return no((e as Error).message); }
+  }
   if (act === "delete") {
     if (a.status === "published" || (!editor && a.status !== "draft")) return no("Unpublish the article before deleting it.", 409);
-    await run("delete from article_fts where rowid=?", a.id);
-    await run("update clusters set status='dismissed', article_id=null where article_id=?", a.id);
-    for (const t of ["versions", "corrections", "bookmarks", "views"]) await run(`delete from ${t} where article_id=?`, a.id);
-    await run("delete from articles where id=?", a.id);
+    await removeArticle(a.id);
     await audit(u.id, "article.delete", `article:${a.id}`, a.title); return c.json({ go: "/workspace" });
   }
   if (act === "restore") {
@@ -185,7 +267,7 @@ workspace.post("/workspace/api/:id/:act", async (c) => {
     const v = await one("select snapshot from versions where id=? and article_id=?", Number(b.id) || 0, a.id); if (!v) return no("That version no longer exists.", 400);
     const s = JSON.parse(v.snapshot);
     await snapshot(a.id, u.id, "Before restoring an older version");
-    await saveArticle(a.id, { ...a, ...s, key_points: parseList(s.key_points), tags: parseList(s.tags), no_ads: !!a.no_ads, featured: !!a.featured } as any, a.version, u.id);
+    await saveArticle(a.id, { ...a, ...s, key_points: parseList(s.key_points), tags: parseList(s.tags), no_ads: !!a.no_ads, featured: a.featured === 1, category: (await categories()).some((x) => x.slug === s.category) ? s.category : a.category } as any, a.version, u.id);
     await audit(u.id, "article.restore", `article:${a.id}`); return c.json({ go: `/workspace/edit/${a.id}` });
   }
   if (!editor) return no("Only editors can do this.", 403);
@@ -196,10 +278,10 @@ workspace.post("/workspace/api/:id/:act", async (c) => {
     const t = Number(b.at); if (!(t > now() + 60e3)) return no("Choose a time in the future.", 400);
     const why = await blockers(a.id); if (why.length) return no(why.join(" "));
     await run("update articles set status='scheduled',publish_at=?,reviewer_id=?,version=version+1 where id=?", t, u.id, a.id);
-    await audit(u.id, "article.schedule", `article:${a.id}`, new Date(t).toISOString()); return c.json({ go: "/workspace?status=scheduled" });
+    await audit(u.id, "article.schedule", `article:${a.id}`, new Date(t).toISOString()); return c.json({ go: "/workspace/articles?status=scheduled" });
   }
-  if (act === "changes") { if (!String(b.note ?? "").trim()) return no("Write a note so the writer knows what to change.", 400); await set("changes", String(b.note).slice(0, 2000)); return c.json({ go: "/workspace?status=review" }); }
-  if (act === "unpublish") { if (a.status !== "published") return no("This article is not published.", 409); await set("archived"); return c.json({ go: `/workspace/edit/${a.id}` }); }
+  if (act === "changes") { if (!String(b.note ?? "").trim()) return no("Write a note so the writer knows what to change.", 400); await set("changes", String(b.note).slice(0, 2000)); return c.json({ go: "/workspace/articles?status=review" }); }
+  if (act === "unpublish") { if (a.status !== "published") return no("This article is not published.", 409); await unpublish(a.id, u.id); return c.json({ go: `/workspace/edit/${a.id}` }); }
   if (act === "correction") {
     const n = String(b.note ?? "").trim().slice(0, 1000); if (!n || a.status !== "published") return no("Write what was corrected.", 400);
     await run("insert into corrections(article_id,note,user_id,created_at) values(?,?,?,?)", a.id, n, u.id, now());
@@ -214,6 +296,11 @@ workspace.get("/workspace/api/:id/versions", async (c) => {
   return c.json(rows.map((r) => { const s = JSON.parse(r.snapshot); return { id: r.id, label: r.label || "Edited", by: r.name ?? "News agent", at: when(r.created_at), title: s.title, dek: s.dek, body: s.body }; }));
 });
 workspace.get("/workspace/preview/:id", async (c) => { const a = await load(c); return a ? articlePage(c, { ...a, published_at: a.published_at ?? now() }, true) : c.notFound(); });
+
+workspace.get("/workspace/find.json", async (c) => {
+  const q = (c.req.query("q") ?? "").trim().slice(0, 100), rows = q ? await search(q, 10) : await listPublished("1=1", [], 10);
+  return c.json(rows.map((a) => ({ slug: a.slug, title: a.title, cat: a.cat_name })));
+});
 
 /* ---------- media ---------- */
 /** Reads the real type from the file itself, not from what the browser claims. */

@@ -17,6 +17,8 @@ import { subscribe } from "./public.tsx";
 export const account = new Hono<Env>();
 const form = async (c: Context) => { const b = await c.req.parseBody({ all: true }); return { raw: b, get: (k: string, n = 200) => String([b[k]].flat()[0] ?? "").trim().slice(0, n), list: (k: string) => [b[k] ?? []].flat().map(String) }; };
 /** Only paths on this site, so a crafted link cannot send people elsewhere after sign-in. */
+/** Staff land in the newsroom unless they were on their way somewhere else. */
+const land = (next: string, u: Row) => (next === "/account" && atLeast(u, "writer") ? "/workspace" : next);
 const safeNext = (n: string | undefined) => (n && /^\/(?![/\\])[^\s\\]*$/.test(n) ? n : "/account");
 
 const Shell = async ({ title, path, user, msg, err, children }: any) => (
@@ -71,7 +73,7 @@ account.post("/login", async (c) => {
   // Staff accounts can publish, so they also confirm with a code whenever email works.
   if (atLeast(u, "writer") && emailReady()) { await mailCode(email, "login"); return page(c, <CodeForm email={email} next={next} purpose="login" />); }
   await startSession(c, u.id);
-  return c.redirect(next, 303);
+  return c.redirect(land(next, u), 303);
 });
 account.post("/login/code", async (c) => {
   const f = await form(c), email = f.get("email").toLowerCase(), next = safeNext(f.get("next"));
@@ -87,7 +89,7 @@ account.post("/login/verify", async (c) => {
   if (!u) return c.redirect("/signup", 303);
   await run("update users set email_verified=1 where id=?", u.id);
   await startSession(c, u.id);
-  return c.redirect(next, 303);
+  return c.redirect(land(next, u), 303);
 });
 account.post("/logout", async (c) => { await endSession(c); return c.redirect("/", 303); });
 
@@ -237,7 +239,7 @@ account.get("/auth/google/callback", async (c) => {
   }
   if (!u || u.disabled) return fail("यह खाता बंद है।");
   await startSession(c, u.id);
-  return c.redirect(u.terms_at ? safeNext(k.next) : "/account/complete", 303);
+  return c.redirect(u.terms_at ? land(safeNext(k.next), u) : "/account/complete", 303);
 });
 
 /* ---------- account ---------- */
@@ -304,6 +306,7 @@ account.post("/account/delete", async (c) => {
   await endSession(c);
   await run("delete from subscribers where email=?", u.email);
   await run("delete from bookmarks where user_id=?", u.id);
+  await run("update assignments set assignee_id=null where assignee_id=?", u.id);
   await run("delete from sessions where user_id=?", u.id);
   await run("update articles set author_id=null where author_id=?", u.id);
   await run("update articles set reviewer_id=null where reviewer_id=?", u.id);

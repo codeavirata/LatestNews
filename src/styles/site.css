@@ -37,6 +37,14 @@ main { min-width: 0; min-height: 60vh; }
 .sections a:is(:hover, [aria-current]) { color: var(--color-text-accent); }
 .sections a:focus-visible { outline-offset: -4px; }
 
+.flash { margin-top: 10px; background: light-dark(#b3092f, #8f0a28); color: #fff; }
+.flash .wrap { display: flex; gap: 16px; align-items: baseline; padding-block: 10px; font-size: 1.3rem; font-weight: 600; line-height: 1.35; }
+.flash b { flex: none; font-weight: 800; }
+.flash p { margin: 0; }
+.flash a { text-decoration: none; }
+.flash a:hover { text-decoration: underline; }
+.flash :focus-visible { outline-color: #fff; }
+
 /* Titles that hang from the line */
 .head { position: relative; display: flex; font-weight: 800; line-height: 1.5; }
 .head :is(h1, h2) { flex: 0 1 auto; margin: 0; font: inherit; letter-spacing: 0; }
@@ -154,6 +162,11 @@ figcaption { padding-top: 8px; color: var(--color-text-secondary); font-size: 1.
 .body blockquote { margin: 1.4em 0; padding: 0; font: 700 1.8rem/1.35 var(--font-family-heading); color: var(--color-text-accent); }
 .body blockquote p { margin: 0; }
 .body img { display: block; height: auto; margin: 1.5em 0; border-radius: var(--radius-element); }
+.body iframe { display: block; width: 100%; aspect-ratio: 16 / 9; margin: 1.5em 0; border: 0; border-radius: var(--radius-element); background: #000; }
+.body table { display: block; overflow-x: auto; margin: 1.4em 0; border-collapse: collapse; font: 400 1.2rem/1.45 var(--font-family-body); }
+.body :is(th, td) { min-width: 90px; padding: 10px 14px; border: 1px solid var(--color-border-emphasized); text-align: left; vertical-align: top; }
+.body th { background: var(--color-background-muted); font-weight: 700; }
+.body :is(th, td) p { margin: 0; }
 .body a, .prose a, .small a, .lede a, .panel p a, .check a { color: var(--color-text-accent); text-decoration: underline; text-underline-offset: 3px; }
 .prose { max-width: 740px; margin-top: 12px; }
 .note { margin: 30px 0; padding: 20px 26px; border-radius: var(--radius-container); background: var(--color-background-yellow); }

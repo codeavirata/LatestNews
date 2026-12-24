@@ -62,6 +62,20 @@ Point `latestnews.naivebit.com` at the host with a DNS record, and set these on 
 4. Add the site to Google Search Console and submit `/sitemap.xml` and `/news-sitemap.xml`.
 5. Apply for AdSense once there is enough reviewed work on the site, then fill in Admin > Ads.
 
+## The newsroom
+
+Staff land on the dashboard at `/workspace` after signing in, and `/admin` leads there too. What each person sees follows their role.
+
+| Role | Can do |
+| --- | --- |
+| Writer | Write, plan and send their own articles for review, upload photos, take open assignments |
+| Editor | All of that for every article, plus review, publish, schedule, bulk changes, home page order, the breaking line, series and tags |
+| Admin | All of that, plus the news agent, analytics, sections, people, newsletter, ads, settings and backup |
+
+- The AI suggestions in the composer use the fact-finding model and count toward its daily limit. They send the open draft to Gemini, and nothing changes until someone presses Use.
+- Articles can hold YouTube videos and tables. `cleanHtml` in `src/lib/text.ts` decides what HTML an article may contain, and the security policy in `src/app.tsx` allows frames from YouTube's player only.
+- The home page order is the `featured` column: 1 is the lead, 2 to 9 follow, 0 means not picked.
+
 ## Rules the agent keeps
 
 - It drafts only when at least two outlets report an event and at least three facts appear in more than one of them.
@@ -69,11 +83,11 @@ Point `latestnews.naivebit.com` at the host with a DNS record, and set these on 
 - Publishing is blocked when the wording is too close to a source. Numbers that no report contains are flagged.
 - AI drafts carry the news desk's byline. The Editorial policy page says how AI is used and changes when auto-publish is on.
 
-On Gemini's free tier, Google may use what is sent to it to improve its products, so the agent sends only published news text. Reader data is never sent.
+On Gemini's free tier, Google may use what is sent to it to improve its products, so the agent sends only published news text. The composer's suggestions send the draft someone is working on. Reader data is never sent.
 
 ## Where things are
 
-`src/agent` feeds, grouping, Gemini. `src/routes` pages. `src/views` layout and schema markup. `src/client/editor.ts` the composer. `src/db.ts` tables and default settings. `src/platform` the few things that differ between Node and Cloudflare, `src/index.ts` and `src/worker.ts` their starting points. Fonts are Anek Devanagari (narrowed to 88% width) for headlines, menus and the Latest News wordmark, and Tiro Devanagari Hindi for article text, under the licences in `public/fonts`.
+`src/agent` feeds, grouping, Gemini. `src/routes` pages: `newsroom.tsx` has the dashboard, home page, planner and tags, `workspace.tsx` the articles, composer and media, `admin.tsx` the rest. `src/views` layout and schema markup. `src/client/editor.ts` the composer. `src/db.ts` tables and default settings. `src/platform` the few things that differ between Node and Cloudflare, `src/index.ts` and `src/worker.ts` their starting points. Fonts are Anek Devanagari (narrowed to 88% width) for headlines, menus and the Latest News wordmark, and Tiro Devanagari Hindi for article text, under the licences in `public/fonts`.
 
 ## Design
 
