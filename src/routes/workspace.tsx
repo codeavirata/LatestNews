@@ -129,6 +129,7 @@ workspace.get("/workspace/edit/:id", async (c) => {
           {items.length > 0 && <details open><summary>Sources and checks</summary>
             <p className="soft">For editors only. Compare the facts with these reports.</p>
             <ul className="plain" lang="hi">{items.map((i) => <li><a href={i.url} target="_blank" rel="noopener noreferrer"><b>{i.outlet}</b> {i.title}</a></li>)}</ul>
+            {k.cleared && <p className="soft">The text of these reports has been deleted, so the checks below are from before that. Open the links to compare.</p>}
             {k.similarity && <p className={k.tooClose ? "bad" : "good"}>{k.tooClose ? "Too close to a source. Publishing is blocked." : "Wording is different enough from every source."}<br /><span className="soft">Longest matching run: {k.similarity.longestRun} words. Overlap: {k.similarity.overlapPct}%.</span></p>}
             {k.tooClose && <blockquote lang="hi">{k.similarity.passage}<br /><span className="soft">{k.similarity.outlet}</span></blockquote>}
             {k.numbers?.length > 0 && <p className="warn">These numbers are in no report: {k.numbers.join(", ")}. Check each one.</p>}

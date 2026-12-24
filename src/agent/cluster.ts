@@ -1,5 +1,6 @@
 import { all, now, run, type Row } from "../db.ts";
 import { words } from "../lib/text.ts";
+import { sameEvent } from "./write.ts";
 
 const STOP = new Set(words(`का के की को से में पर है हैं था थी थे और या यह वह ये वो एक ने कि जो तो भी ही हो होगा होगी होंगे कर करें किया किए करने लिए साथ बाद पहले अब तक जब तब क्या क्यों कैसे कौन कहां
  इस उस इन उन इसके उसके अपने अपनी अपना कहा बताया बोले बड़ा बड़ी बड़े नई नए नया आज कल न्यूज़ ख़बर खबर ताजा live update news hindi लाइव अपडेट वीडियो video देखें जानें जानिए गया गई गए रहा रही रहे
@@ -62,10 +63,29 @@ export async function clusterItems(windowMs: number): Promise<number> {
   }
   return touched.size;
 }
+/** Joins stories that Gemini finds to be one event. Returns how many went into another. */
+export async function mergeStories(model: string, cap: number, windowMs: number): Promise<number> {
+  const rows = await all("select id,title,outlets,article_id from clusters c where split=0 and status in ('new','thin','drafted') and exists(select 1 from items i where i.cluster_id=c.id and i.published_at>?) order by updated_at desc limit 300", now() - windowMs);
+  if (rows.length < 2) return 0;
+  let joined = 0;
+  for (const g of await sameEvent(model, cap, rows as (Row & { title: string })[])) {
+    // A story that already has a draft takes the others in, so one event is not written twice.
+    const [into, ...rest] = g.sort((a, b) => Number(!!b.article_id) - Number(!!a.article_id) || b.outlets - a.outlets);
+    for (const r of rest) {
+      if (r.article_id) continue;
+      await run("update items set cluster_id=? where cluster_id=?", into.id, r.id);
+      await run("delete from clusters where id=?", r.id);
+      joined++;
+    }
+    await run("update clusters set outlets=(select count(distinct outlet) from items where cluster_id=?), updated_at=?, status=case status when 'thin' then 'new' else status end where id=?", into.id, now(), into.id);
+  }
+  return joined;
+}
 /** A story's reports, government ones first. */
 export const clusterItemsOf = (id: number): Promise<Row[]> => all("select i.*,f.official from items i join feeds f on f.id=i.feed_id where i.cluster_id=? order by f.official desc, i.published_at desc", id);
 /** Moves reports that turned out to be about something else into stories of their own. */
 export async function detach(items: Row[], from: number) {
-  for (const it of items) await run("update items set cluster_id=? where id=?", (await run("insert into clusters(title,created_at,updated_at) values(?,?,?)", it.title, now(), now())).id, it.id);
+  // Marked as split, so they are not put back together on the next run.
+  for (const it of items) await run("update items set cluster_id=? where id=?", (await run("insert into clusters(title,split,created_at,updated_at) values(?,1,?,?)", it.title, now(), now())).id, it.id);
   await run("update clusters set outlets=(select count(distinct outlet) from items where cluster_id=?) where id=?", from, from);
 }

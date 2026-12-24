@@ -5,14 +5,14 @@ import { all, audit, categories, DEFAULTS, forgetCategories, now, one, run, setS
 import type { Env } from "../types.ts";
 import { createInvite, requireRole, ROLES, validEmail, type Role } from "../lib/auth.ts";
 import { emailReady, mailLayout, sendMail } from "../lib/email.ts";
-import { articleUrl, listPublished, removeArticle } from "../lib/content.ts";
+import { articleUrl, CLEARED, listPublished, removeArticle } from "../lib/content.ts";
 import { dayKey, escapeHtml, parseList } from "../lib/text.ts";
 import { listModels, usedToday } from "../agent/gemini.ts";
 import { addSamples } from "../lib/samples.ts";
 import { fetchFeed } from "../agent/feeds.ts";
 import { isPib } from "../agent/pib.ts";
 import { EDITOR_BRIEF } from "../agent/brief.ts";
-import { agentRunning, draftCluster, SOURCES, startAgent } from "../agent/run.ts";
+import { agentRunning, draftCluster, SOURCES, startAgent, windowOf } from "../agent/run.ts";
 import { Desk, Field, Toggle, when } from "../views/admin-layout.tsx";
 import { ReadsChart, readsPerDay } from "../views/chart.tsx";
 import { Area, Pick } from "../views/form.tsx";
@@ -90,7 +90,7 @@ admin.post("/admin/sections/:slug", async (c) => {
 /* ---------- news agent ---------- */
 const AGENT_FIELDS: [string, string, number, number, string?][] = [
   ["agent_interval_min", "Minutes between runs", 15, 1440], ["agent_min_outlets", "Outlets needed when there is no government source", 2, 10, "Never below 2, so no draft rests on one outlet."],
-  ["agent_drafts_per_run", "Most drafts in one run", 1, 20], ["agent_window_hours", "Use reports from the last hours", 6, 72],
+  ["agent_drafts_per_run", "Most drafts in one run", 1, 20], ["agent_window_hours", "Use reports from the last hours", 6, 72, "Never longer than reports are kept."], ["agent_keep_hours", "Delete collected reports after hours", 6, 72, "Checked every five minutes. Articles and drafts stay, with the names and links of their sources."],
   ["agent_daily_calls", "Writing calls a day", 1, 5000, "A story uses one, or two when the first version is too short. Set this to the writing model's daily limit in Google AI Studio."],
   ["agent_daily_calls_facts", "Reading and checking calls a day", 1, 20000, "A story uses about three: reading, fact check and photo choice."], ["agent_words", "Words to aim for in a story", 300, 1800, "A story stays shorter when the sources say less."],
   ["similarity_run_words", "Block when this many words in a row match a source", 6, 15], ["similarity_overlap_pct", "Block when this % of phrases match one source", 5, 25],
@@ -98,6 +98,8 @@ const AGENT_FIELDS: [string, string, number, number, string?][] = [
 admin.get("/admin/agent", async (c) => {
   const s = await settings(), feeds = await all("select f.*,(select count(*) from items i where i.feed_id=f.id) items from feeds f order by outlet");
   const stories = await all("select c.*,exists(select 1 from items i join feeds f on f.id=i.feed_id where i.cluster_id=c.id and f.official=1) official from clusters c where (outlets>=2 or official) and updated_at>? order by status='new' desc, official desc, outlets desc, updated_at desc limit 40", now() - 2 * 864e5);
+  const reports = stories.length ? await all(`select i.cluster_id,i.outlet,i.title,i.url from items i join feeds f on f.id=i.feed_id where i.cluster_id in (${stories.map(() => "?").join(",")}) order by f.official desc, i.published_at desc`, ...stories.map((x) => x.id)) : [];
+  const held = (await one("select count(*) n, count(distinct cluster_id) g from items where page_status<>? and published_at>0", CLEARED))!;
   const runs = await all("select * from agent_runs order by id desc limit 8"), autoCats = parseList(s.autopublish_categories);
   const table = (list: Row[]) => <div className="scroll"><table><thead><tr><th>Outlet and feed</th><th>Last read</th><th className="n">Stories kept</th><th></th></tr></thead><tbody>{list.map((f) => <tr key={f.id}>
         <td><b lang="hi">{f.outlet}</b>{f.official ? <span className="chip">Government</span> : null}<br /><span className="soft url">{f.url}</span>{f.last_error && <span className="bad">{f.last_error}</span>}</td><td>{when(f.last_ok_at)}</td><td className="n">{f.items}</td>
@@ -106,9 +108,9 @@ admin.get("/admin/agent", async (c) => {
   return page(c, <Desk title="News agent" path="/admin/agent" user={me(c)} {...notes(c)} actions={<form method="post" action="/admin/agent/run"><button disabled={agentRunning()}>{agentRunning() ? "Running" : "Run now"}</button></form>}>
       {!config.geminiKey && <p className="msg">No Gemini key on the server yet. The agent can collect and group stories, but it cannot write drafts. Set GEMINI_API_KEY and restart.</p>}
       <p>{s.agent_enabled === "1" ? `Runs every ${s.agent_interval_min} minutes.` : "Not running on a schedule."} Gemini calls today: {await usedToday(used[0])} of {s.agent_daily_calls_facts} for reading and checking, {await usedToday(used[1])} of {s.agent_daily_calls} for writing. Drafts {s.autopublish === "1" ? "can go out without an editor" : "wait for an editor"}: <a href="/admin/autopublish">auto-publish controls</a>.</p>
-      <h2>Stories</h2><p className="soft">Government releases, and events that several outlets reported.</p>
+      <h2>Stories</h2><p className="soft">Government releases, and events that several outlets reported. Reports of the same event stand under one headline. Collected now: {num(held.n)} reports in {num(held.g)} stories. Each is deleted {s.agent_keep_hours} hours after it was collected.</p>
       {stories.length ? <div className="scroll"><table><thead><tr><th>Story</th><th className="n">Sources</th><th>State</th><th></th></tr></thead><tbody>{stories.map((x) => <tr>
-        <td lang="hi">{x.title}{x.note && <span className="soft" lang="en"> {x.note}</span>}</td><td className="n">{x.outlets}{x.official ? <span className="chip">Government</span> : null}</td><td>{({ new: "Waiting", drafted: "Drafted", thin: "Left", dismissed: "Dismissed" } as any)[x.status]}</td>
+        <td lang="hi">{x.title}{x.note && <span className="soft" lang="en"> {x.note}</span>}<details><summary lang="en">Reports</summary><ul className="plain">{reports.filter((r) => r.cluster_id === x.id).map((r) => <li key={r.url}><a href={r.url} target="_blank" rel="noopener noreferrer"><b>{r.outlet}</b> {r.title}</a></li>)}</ul></details></td><td className="n">{x.outlets}{x.official ? <span className="chip">Government</span> : null}</td><td>{({ new: "Waiting", drafted: "Drafted", thin: "Left", dismissed: "Dismissed" } as any)[x.status]}</td>
         <td>{x.article_id ? <a href={`/workspace/edit/${x.article_id}`}>Open draft</a> : x.status !== "dismissed" && <form className="inline" method="post" action={`/admin/agent/story/${x.id}`}><button className="quiet" name="do" value="draft" disabled={!config.geminiKey}>Draft</button><button className="quiet" name="do" value="dismiss">Dismiss</button></form>}</td></tr>)}</tbody></table></div> : <p>No shared stories yet. Press Run now to read the feeds.</p>}
       <h2>Sources</h2>
       <p className="soft">The agent reads RSS feeds and obeys each site's robots.txt. Pages marked as paid are always skipped. It reads full pages so it can find every fact, and never copies an outlet's sentences or photos. Some outlets' terms do not allow this, so check them and choose Feed only where needed. Mark a source as government only if its site lets anyone reuse its text and photos: the agent trusts what it says without a second source.</p>
@@ -163,12 +165,12 @@ admin.post("/admin/agent/feed", async (c) => {
 admin.post("/admin/agent/feed/:id", async (c) => {
   const f = await one("select * from feeds where id=?", Number(c.req.param("id"))), act = (await body(c)).get("do"); if (!f) return go(c, "/admin/agent");
   let ok = "Saved.";
-  if (act === "test") { try { const r = await fetchFeed(f, Number((await settings()).agent_window_hours) * 3600e3); ok = `${f.outlet}: ${r.total} reports in the feed, ${r.added} new.`; } catch (e) { return go(c, "/admin/agent", "", `${f.outlet}: ${(e as any).cause?.message || (e as Error).message}`); } }
+  if (act === "test") { try { const r = await fetchFeed(f, windowOf(await settings())); ok = `${f.outlet}: ${r.total} reports in the feed, ${r.added} new.`; } catch (e) { return go(c, "/admin/agent", "", `${f.outlet}: ${(e as any).cause?.message || (e as Error).message}`); } }
   if (act === "toggle") await run("update feeds set enabled=1-enabled where id=?", f.id);
   if (act === "pages") await run("update feeds set read_pages=1-read_pages where id=?", f.id);
   if (act === "official") await run("update feeds set official=1-official where id=?", f.id);
   if (act === "delete") { await run("delete from items where feed_id=? and (cluster_id is null or cluster_id not in (select id from clusters where article_id is not null))", f.id);
-    if (await one("select 1 from items where feed_id=?", f.id)) { await run("update feeds set enabled=0 where id=?", f.id); return go(c, "/admin/agent", "", "Some drafts still rely on this outlet's reports, so it was paused instead. Remove it after two weeks."); }
+    if (await one("select 1 from items where feed_id=?", f.id)) { await run("update feeds set enabled=0 where id=?", f.id); return go(c, "/admin/agent", "", "Some drafts still rely on this outlet's reports, so it was paused instead."); }
     await run("delete from feeds where id=?", f.id); ok = "Outlet removed."; }
   if (act !== "test") await audit(me(c).id, `feed.${act}`, f.url);
   return go(c, "/admin/agent", ok);

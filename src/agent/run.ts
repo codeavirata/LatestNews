@@ -1,10 +1,10 @@
 import { all, audit, categories, now, one, run, settings, type Row } from "../db.ts";
 import { background } from "#platform";
-import { createArticle, runChecks } from "../lib/content.ts";
+import { CLEARED, createArticle, runChecks } from "../lib/content.ts";
 import { escapeHtml } from "../lib/text.ts";
 import { decide } from "./auto.ts";
 import { EDITOR_BRIEF } from "./brief.ts";
-import { clusterItems, clusterItemsOf, detach } from "./cluster.ts";
+import { clusterItems, clusterItemsOf, detach, mergeStories } from "./cluster.ts";
 import { DEVANAGARI, fetchFeed, readPages, readReleases } from "./feeds.ts";
 import { QuotaError } from "./gemini.ts";
 import { dropUnusedPhotos, findPhoto } from "./photos.ts";
@@ -16,8 +16,16 @@ const OFFICIAL = "exists(select 1 from items i join feeds f on f.id=i.feed_id wh
 const qualifies = (s: Record<string, string>) => (s.agent_sources === "official_only" ? OFFICIAL : s.agent_sources === "any" ? "c.outlets>=?1" : `(c.outlets>=?1 or ${OFFICIAL})`);
 const minOutlets = (s: Record<string, string>) => Math.max(2, Number(s.agent_min_outlets));
 
+/** How far back reports count as news. Never longer than they are kept. */
+export const windowOf = (s: Record<string, string>) => Math.min(Number(s.agent_window_hours), Number(s.agent_keep_hours)) * 3600e3;
+
+let drafting = 0;
 /** Turns one story into a draft for review. Returns the article id, or a reason it was left. */
-export async function draftCluster(clusterId: number, userId: number | null = null): Promise<{ id?: number; reason?: string; note?: string }> {
+export async function draftCluster(clusterId: number, userId: number | null = null) {
+  drafting++;
+  try { return await makeDraft(clusterId, userId); } finally { drafting--; }
+}
+async function makeDraft(clusterId: number, userId: number | null): Promise<{ id?: number; reason?: string; note?: string }> {
   const s = await settings();
   const cluster = await one("select * from clusters where id=?", clusterId);
   if (!cluster) return { reason: "The story no longer exists." };
@@ -69,7 +77,7 @@ export async function draftCluster(clusterId: number, userId: number | null = nu
 /** The best stories that wait, best first. */
 async function pickStories(s: Record<string, string>, log: string[]): Promise<Row[]> {
   const sql = qualifies(s), args = sql.includes("?1") ? [minOutlets(s)] : [];
-  const rows = await all(`select c.id,c.title,c.outlets,${OFFICIAL} official from clusters c where c.status='new' and ${sql.replaceAll("?1", "?")} and c.updated_at>? order by official desc, c.outlets desc, c.updated_at desc limit 80`, ...args, now() - Number(s.agent_window_hours) * 3600e3);
+  const rows = await all(`select c.id,c.title,c.outlets,${OFFICIAL} official from clusters c where c.status='new' and ${sql.replaceAll("?1", "?")} and c.updated_at>? order by official desc, c.outlets desc, c.updated_at desc limit 80`, ...args, now() - windowOf(s));
   const most = Number(s.agent_drafts_per_run);
   if (rows.length <= 1) return rows.slice(0, most);
   let scores = new Map<number, number>();
@@ -82,6 +90,20 @@ async function pickStories(s: Record<string, string>, log: string[]): Promise<Ro
 let running = false;
 export const agentRunning = () => running;
 
+/** Deletes what was collected from the sources once it is old enough. Articles and drafts stay, with the names and links of their sources. */
+async function flush() {
+  const old = now() - Number((await settings()).agent_keep_hours) * 3600e3, unused = "fetched_at<? and (cluster_id is null or cluster_id not in (select id from clusters where article_id is not null))";
+  if (!(await one("select 1 from items where fetched_at<? and page_status<>? limit 1", old, CLEARED)) && !(await one(`select 1 from items where ${unused} limit 1`, old))) return;
+  await run(`insert or ignore into seen(url,at) select url,? from items where ${unused}`, now(), old);
+  await run(`delete from items where ${unused}`, old);
+  await run("update items set body='',summary='',images='[]',page_status=? where fetched_at<? and page_status<>?", CLEARED, old, CLEARED);
+  await run("delete from clusters where article_id is null and not exists(select 1 from items where cluster_id=clusters.id)");
+  await run("update clusters set outlets=(select count(distinct outlet) from items where cluster_id=clusters.id) where article_id is null and outlets<>(select count(distinct outlet) from items where cluster_id=clusters.id)");
+  await run("delete from seen where at<?", now() - 30 * 864e5);
+}
+/** Runs every few minutes, but never while the agent is reading. */
+export async function flushFetched() { if (!running && !drafting) await flush(); }
+
 /**
  * One run, cut into steps. Cloudflare's free plan allows 50 requests to other sites in one go, and a run needs more,
  * so `startAgent` gives each step a go of its own. Resolves to false once the run has ended.
@@ -92,7 +114,7 @@ async function begin(trigger: string): Promise<{ id: number; step: () => Promise
   const log: string[] = [], n = { fetched: 0, fresh: 0, drafted: 0, published: 0 };
   const { id } = await run("insert into agent_runs(started_at,trigger) values(?,?)", now(), trigger);
   const save = (end: number | null) => run("update agent_runs set finished_at=?,fetched=?,new_items=?,drafted=?,published=?,log=? where id=?", end, n.fetched, n.fresh, n.drafted, n.published, log.join("\n").slice(0, 8000), id);
-  const s = { ...(await settings()) }, windowMs = Number(s.agent_window_hours) * 3600e3;
+  const s = { ...(await settings()) }, windowMs = windowOf(s);
 
   const feeds = async (after = 0): Promise<void> => {
     const queue = await all("select * from feeds where enabled=1 and id>? order by id limit 12", after), last = queue.at(-1)?.id;
@@ -112,7 +134,10 @@ async function begin(trigger: string): Promise<{ id: number; step: () => Promise
     todo.push(choose);
   };
   const choose = async () => {
-    await clusterItems(windowMs);
+    if (await clusterItems(windowMs)) {
+      try { const joined = await mergeStories(s.agent_model_facts, Number(s.agent_daily_calls_facts), windowMs); if (joined) log.push(`${joined} ${joined === 1 ? "story" : "stories"} joined with another on the same event.`); }
+      catch (e) { log.push(`Stories were grouped by their words only: ${(e as Error).message}`); }
+    }
     const picks = await pickStories(s, log);
     if (!picks.length) log.push("No new story qualifies yet.");
     for (const p of picks) todo.push(() => draft(p));
@@ -131,11 +156,7 @@ async function begin(trigger: string): Promise<{ id: number; step: () => Promise
     }
   };
   const tidy = async () => {
-    // Outlets' text is kept only as long as an editor may need it.
-    await run("update items set body='', summary='' where fetched_at<?", now() - 14 * 864e5);
-    await run("delete from items where fetched_at<? and cluster_id in (select id from clusters where article_id is null)", now() - 14 * 864e5);
-    await run("delete from clusters where article_id is null and updated_at<?", now() - 14 * 864e5);
-    await run("delete from items where published_at=0 and fetched_at<?", now() - 30 * 864e5);
+    if (!drafting) await flush();
     await dropUnusedPhotos();
   };
   const todo: (() => Promise<unknown>)[] = [() => feeds()];
