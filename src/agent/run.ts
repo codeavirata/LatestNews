@@ -5,10 +5,10 @@ import { escapeHtml } from "../lib/text.ts";
 import { decide } from "./auto.ts";
 import { EDITOR_BRIEF } from "./brief.ts";
 import { clusterItems, clusterItemsOf, detach } from "./cluster.ts";
-import { fetchFeed, PAGES_AT_ONCE, readPages, readReleases } from "./feeds.ts";
+import { DEVANAGARI, fetchFeed, readPages, readReleases } from "./feeds.ts";
 import { QuotaError } from "./gemini.ts";
 import { dropUnusedPhotos, findPhoto } from "./photos.ts";
-import { checkStory, findFacts, scoreStories, writeStory, type Fact } from "./write.ts";
+import { checkStory, findFacts, hindiTitles, scoreStories, writeStory, type Fact } from "./write.ts";
 
 /** Stories the agent may write about, by where their facts come from. */
 export const SOURCES = [["official_first", "Government sources first, then stories several outlets share"], ["official_only", "Only stories with a government source"], ["any", "Any story that enough outlets share"]] as const;
@@ -69,7 +69,7 @@ export async function draftCluster(clusterId: number, userId: number | null = nu
 /** The best stories that wait, best first. */
 async function pickStories(s: Record<string, string>, log: string[]): Promise<Row[]> {
   const sql = qualifies(s), args = sql.includes("?1") ? [minOutlets(s)] : [];
-  const rows = await all(`select c.id,c.title,c.outlets,${OFFICIAL} official from clusters c where c.status='new' and ${sql.replaceAll("?1", "?")} and c.updated_at>? order by official desc, c.outlets desc, c.updated_at desc limit 40`, ...args, now() - Number(s.agent_window_hours) * 3600e3);
+  const rows = await all(`select c.id,c.title,c.outlets,${OFFICIAL} official from clusters c where c.status='new' and ${sql.replaceAll("?1", "?")} and c.updated_at>? order by official desc, c.outlets desc, c.updated_at desc limit 80`, ...args, now() - Number(s.agent_window_hours) * 3600e3);
   const most = Number(s.agent_drafts_per_run);
   if (rows.length <= 1) return rows.slice(0, most);
   let scores = new Map<number, number>();
@@ -94,17 +94,23 @@ async function begin(trigger: string): Promise<{ id: number; step: () => Promise
   const save = (end: number | null) => run("update agent_runs set finished_at=?,fetched=?,new_items=?,drafted=?,published=?,log=? where id=?", end, n.fetched, n.fresh, n.drafted, n.published, log.join("\n").slice(0, 8000), id);
   const s = { ...(await settings()) }, windowMs = Number(s.agent_window_hours) * 3600e3;
 
-  const feeds = async () => {
-    const queue = await all("select * from feeds where enabled=1");
+  const feeds = async (after = 0): Promise<void> => {
+    const queue = await all("select * from feeds where enabled=1 and id>? order by id limit 12", after), last = queue.at(-1)?.id;
     await Promise.all([0, 1, 2, 3].map(async () => {
       for (let f: Row | undefined; (f = queue.shift()); ) {
         try { const r = await fetchFeed(f, windowMs); n.fetched++; n.fresh += r.added; }
         catch (e) { log.push(`${f.outlet}: ${(e as any).cause?.message || (e as Error).message}`); }
       }
     }));
-    todo.push(() => releases(4));
+    todo.push(last ? () => feeds(last) : () => releases(8));
   };
-  const releases = async (left: number) => { if ((await readReleases()) === PAGES_AT_ONCE && left > 1) todo.push(() => releases(left - 1)); else todo.push(choose); };
+  const releases = async (left: number) => { if ((await readReleases(windowMs)) && left > 1) todo.push(() => releases(left - 1)); else todo.push(translate); };
+  const translate = async () => {
+    const english = (await all("select i.id,i.title,i.summary from items i join feeds f on f.id=i.feed_id where f.official=1 and i.body<>'' and i.cluster_id is null and i.published_at>? order by i.published_at desc limit 60", now() - windowMs)).filter((i) => !DEVANAGARI.test(i.title));
+    try { if (english.length) for (const t of await hindiTitles(s.agent_model_facts, Number(s.agent_daily_calls_facts), english as any)) await run("update items set title=?,summary=? where id=?", t.title, t.summary, t.id); }
+    catch (e) { log.push(`English releases kept their titles: ${(e as Error).message}`); }
+    todo.push(choose);
+  };
   const choose = async () => {
     await clusterItems(windowMs);
     const picks = await pickStories(s, log);
@@ -129,9 +135,10 @@ async function begin(trigger: string): Promise<{ id: number; step: () => Promise
     await run("update items set body='', summary='' where fetched_at<?", now() - 14 * 864e5);
     await run("delete from items where fetched_at<? and cluster_id in (select id from clusters where article_id is null)", now() - 14 * 864e5);
     await run("delete from clusters where article_id is null and updated_at<?", now() - 14 * 864e5);
+    await run("delete from items where published_at=0 and fetched_at<?", now() - 30 * 864e5);
     await dropUnusedPhotos();
   };
-  const todo: (() => Promise<unknown>)[] = [feeds];
+  const todo: (() => Promise<unknown>)[] = [() => feeds()];
   return { id, step: async () => {
     try {
       await todo.shift()!();

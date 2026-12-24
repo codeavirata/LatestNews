@@ -10,6 +10,7 @@ import { dayKey, escapeHtml, parseList } from "../lib/text.ts";
 import { listModels, usedToday } from "../agent/gemini.ts";
 import { addSamples } from "../lib/samples.ts";
 import { fetchFeed } from "../agent/feeds.ts";
+import { isPib } from "../agent/pib.ts";
 import { EDITOR_BRIEF } from "../agent/brief.ts";
 import { agentRunning, draftCluster, SOURCES, startAgent } from "../agent/run.ts";
 import { Desk, Field, Toggle, when } from "../views/admin-layout.tsx";
@@ -98,6 +99,9 @@ admin.get("/admin/agent", async (c) => {
   const s = await settings(), feeds = await all("select f.*,(select count(*) from items i where i.feed_id=f.id) items from feeds f order by outlet");
   const stories = await all("select c.*,exists(select 1 from items i join feeds f on f.id=i.feed_id where i.cluster_id=c.id and f.official=1) official from clusters c where (outlets>=2 or official) and updated_at>? order by status='new' desc, official desc, outlets desc, updated_at desc limit 40", now() - 2 * 864e5);
   const runs = await all("select * from agent_runs order by id desc limit 8"), autoCats = parseList(s.autopublish_categories);
+  const table = (list: Row[]) => <div className="scroll"><table><thead><tr><th>Outlet and feed</th><th>Last read</th><th className="n">Stories kept</th><th></th></tr></thead><tbody>{list.map((f) => <tr key={f.id}>
+        <td><b lang="hi">{f.outlet}</b>{f.official ? <span className="chip">Government</span> : null}<br /><span className="soft url">{f.url}</span>{f.last_error && <span className="bad">{f.last_error}</span>}</td><td>{when(f.last_ok_at)}</td><td className="n">{f.items}</td>
+        <td><form className="inline" method="post" action={`/admin/agent/feed/${f.id}`}><button className="quiet" name="do" value="test">Read now</button><button className="quiet" name="do" value="toggle">{f.enabled ? "Pause" : "Resume"}</button>{!f.official && <button className="quiet" name="do" value="pages">{f.read_pages ? "Feed only" : "Read full pages"}</button>}<button className="quiet" name="do" value="official">{f.official ? "Not government" : "Mark as government"}</button><button className="quiet danger" name="do" value="delete">Remove</button></form></td></tr>)}</tbody></table></div>;
   const used = [s.agent_model_facts, s.agent_model_write];
   return page(c, <Desk title="News agent" path="/admin/agent" user={me(c)} {...notes(c)} actions={<form method="post" action="/admin/agent/run"><button disabled={agentRunning()}>{agentRunning() ? "Running" : "Run now"}</button></form>}>
       {!config.geminiKey && <p className="msg">No Gemini key on the server yet. The agent can collect and group stories, but it cannot write drafts. Set GEMINI_API_KEY and restart.</p>}
@@ -108,9 +112,8 @@ admin.get("/admin/agent", async (c) => {
         <td>{x.article_id ? <a href={`/workspace/edit/${x.article_id}`}>Open draft</a> : x.status !== "dismissed" && <form className="inline" method="post" action={`/admin/agent/story/${x.id}`}><button className="quiet" name="do" value="draft" disabled={!config.geminiKey}>Draft</button><button className="quiet" name="do" value="dismiss">Dismiss</button></form>}</td></tr>)}</tbody></table></div> : <p>No shared stories yet. Press Run now to read the feeds.</p>}
       <h2>Sources</h2>
       <p className="soft">The agent reads RSS feeds and obeys each site's robots.txt. Pages marked as paid are always skipped. It reads full pages so it can find every fact, and never copies an outlet's sentences or photos. Some outlets' terms do not allow this, so check them and choose Feed only where needed. Mark a source as government only if its site lets anyone reuse its text and photos: the agent trusts what it says without a second source.</p>
-      <div className="scroll"><table><thead><tr><th>Outlet and feed</th><th>Last read</th><th className="n">Stories kept</th><th></th></tr></thead><tbody>{feeds.map((f) => <tr>
-        <td><b lang="hi">{f.outlet}</b>{f.official ? <span className="chip">Government</span> : null}<br /><span className="soft url">{f.url}</span>{f.last_error && <span className="bad">{f.last_error}</span>}</td><td>{when(f.last_ok_at)}</td><td className="n">{f.items}</td>
-        <td><form className="inline" method="post" action={`/admin/agent/feed/${f.id}`}><button className="quiet" name="do" value="test">Read now</button><button className="quiet" name="do" value="toggle">{f.enabled ? "Pause" : "Resume"}</button>{!f.official && <button className="quiet" name="do" value="pages">{f.read_pages ? "Feed only" : "Read full pages"}</button>}<button className="quiet" name="do" value="official">{f.official ? "Not government" : "Mark as government"}</button><button className="quiet danger" name="do" value="delete">Remove</button></form></td></tr>)}</tbody></table></div>
+      {table(feeds.filter((f) => !isPib(f.url)))}
+      <details><summary>Press Information Bureau: {feeds.filter((f) => isPib(f.url) && f.enabled).length} offices on, {feeds.filter((f) => isPib(f.url) && f.last_error).length} with an error</summary>{table(feeds.filter((f) => isPib(f.url)))}</details>
       <form className="card row" method="post" action="/admin/agent/feed"><Field label="Outlet name" name="outlet" required lang="hi" /><Field label="RSS address" name="url" type="url" required placeholder="https://" /><button>Add source</button></form>
       <h2>Settings</h2>
       <form className="card" method="post" action="/admin/agent/settings">

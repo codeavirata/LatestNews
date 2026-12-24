@@ -1,7 +1,8 @@
 import { XMLParser } from "fast-xml-parser";
-import { all, now, run, type Row } from "../db.ts";
+import { all, now, one, run, type Row } from "../db.ts";
 import { decodeEntities, plain } from "../lib/text.ts";
 import { politeFetch } from "./fetch.ts";
+import { hindiVersion, isPib, pageUrl, PIB, releaseNumber, releaseUrl } from "./pib.ts";
 
 export interface FeedItem { title: string; url: string; summary: string; published: number }
 
@@ -32,7 +33,10 @@ export async function fetchFeed(feed: Row, windowMs: number): Promise<{ total: n
     let added = 0;
     for (const i of items.slice(0, 100)) {
       if (i.published < now() - windowMs) continue;
-      added += (await run("insert or ignore into items(feed_id,outlet,url,title,summary,published_at,fetched_at) values(?,?,?,?,?,?,?)", feed.id, feed.outlet, i.url, i.title, i.summary, i.published, now())).changes;
+      // All offices are one source, so the same news from two of them does not count twice.
+      const pib = isPib(i.url) && releaseNumber(i.url);
+      if (pib) i.url = releaseUrl(pib);
+      added += (await run("insert or ignore into items(feed_id,outlet,url,title,summary,published_at,fetched_at) values(?,?,?,?,?,?,?)", feed.id, pib ? PIB : feed.outlet, i.url, i.title, i.summary, i.published, now())).changes;
     }
     await run("update feeds set last_fetch_at=?,last_ok_at=?,last_error='',last_count=? where id=?", now(), now(), items.length, feed.id);
     return { total: items.length, added };
@@ -89,23 +93,47 @@ export function extractRelease(html: string, url: string): Release {
   const lines = plain(part).split("\n").slice(1);
   // The release ends with stars and the initials of the people who typed it.
   const stars = lines.findLastIndex((l) => /^[*\s]{3,}$/.test(l));
-  return { text: (stars > 0 ? lines.slice(0, stars) : lines).filter((l) => !/^by PIB/i.test(l)).join("\n").slice(0, 14000), images: images.slice(0, 12), published };
+  return { text: (stars > 0 ? lines.slice(0, stars) : lines).filter((l) => !/^(\d{1,2} [A-Z]{3} \d{4}.*)?by PIB/i.test(l)).join("\n").slice(0, 14000), images: images.slice(0, 12), published };
 }
 
 /** Free Cloudflare plans allow 50 requests in one go, so a run reads its pages in small groups. */
 export const PAGES_AT_ONCE = 15;
-/** Reads new government releases in full. Their feed holds only titles, too little to match them with other reports. Returns how many it tried. */
-export async function readReleases(): Promise<number> {
-  const items = await all("select i.id,i.url,i.summary,i.published_at from items i join feeds f on f.id=i.feed_id where f.official=1 and f.enabled=1 and i.page_status='' and i.cluster_id is null order by i.id desc limit ?", PAGES_AT_ONCE);
-  for (const i of items) await readItem({ ...i, official: 1 });
-  return items.length;
+/** Marks a report that will not be used. It stays listed, so the next run does not read it again. */
+const skip = (id: number, why: string) => run("update items set page_status=?,published_at=0 where id=?", why, id);
+/** Reads new government releases in full. Their feeds hold only titles, too little to match them with other reports. Returns whether more wait. */
+export async function readReleases(windowMs: number): Promise<boolean> {
+  const from = now() - windowMs, waiting = await all("select i.*,f.official from items i join feeds f on f.id=i.feed_id where f.official=1 and f.enabled=1 and i.page_status='' and i.cluster_id is null order by i.id desc");
+  waiting.sort((a, b) => releaseNumber(b.url) - releaseNumber(a.url));
+  let old = 0;
+  for (const i of waiting.slice(0, PAGES_AT_ONCE)) {
+    const n = releaseNumber(i.url);
+    if (n && n < old) continue;
+    // Feeds of small offices reach back for weeks. Numbers rise with time, so everything below an old release is old too.
+    if ((await readItem(i)) < from) { await skip(i.id, "too old"); old = Math.max(old, n); }
+  }
+  if (old) for (const i of waiting) if (releaseNumber(i.url) && releaseNumber(i.url) < old) await skip(i.id, "too old");
+  return !!(await one("select 1 from items i join feeds f on f.id=i.feed_id where f.official=1 and f.enabled=1 and i.page_status='' and i.cluster_id is null"));
 }
-async function readItem(i: Row) {
-  let status = "read", text = "", images: PageImage[] = [], summary = i.summary, published = i.published_at;
+/** Returns when the report was published. */
+async function readItem(i: Row): Promise<number> {
+  let status = "read", text = "", images: PageImage[] = [], { summary, title } = i, published = Number(i.published_at);
   try {
-    const html = await politeFetch(i.url, "text/html");
+    const n = i.official && isPib(i.url) ? releaseNumber(i.url) : 0;
+    const html = await politeFetch(n ? pageUrl(n) : i.url, "text/html");
     if (i.official) {
-      const r = extractRelease(html, i.url);
+      let r = extractRelease(html, i.url);
+      const hindi = n && !DEVANAGARI.test(title) ? hindiVersion(html) : 0;
+      if (hindi) {
+        const same = await one("select id,images from items where url=?", releaseUrl(hindi));
+        if (same) {
+          // The English version often has photos that the Hindi one lacks.
+          if (same.images === "[]" && r.images.length) await run("update items set images=? where id=?", JSON.stringify(r.images), same.id);
+          await skip(i.id, "read in Hindi");
+          return now();
+        }
+        const page = await politeFetch(pageUrl(hindi), "text/html"), h = extractRelease(page, i.url), name = releaseTitle(page);
+        if (h.text && DEVANAGARI.test(name)) { r = { ...h, images: h.images.length ? h.images : r.images, published: h.published ?? r.published }; title = name; }
+      }
       ({ text, images } = r); summary ||= text.slice(0, 1500); published = r.published ? Math.min(r.published, now()) : published;
       if (!text) status = "no text found";
     } else {
@@ -113,8 +141,11 @@ async function readItem(i: Row) {
       text = r.text; status = r.paywalled ? "paid, skipped" : text ? "read" : "no text found";
     }
   } catch (e) { status = (e as Error).message.slice(0, 200); }
-  await run("update items set body=?,page_status=?,images=?,summary=?,published_at=? where id=?", text, status, JSON.stringify(images), summary, published, i.id);
+  await run("update items set title=?,body=?,page_status=?,images=?,summary=?,published_at=? where id=?", title, text, status, JSON.stringify(images), summary, published, i.id);
+  return published;
 }
+export const DEVANAGARI = /[\u0900-\u097F]/;
+export const releaseTitle = (html: string) => plain(/<h2[^>]*>([\s\S]*?)<\/h2>/i.exec(html)?.[1] ?? "").replace(/\n/g, " ");
 /** Reads the pages behind a story, for outlets where this is turned on. */
 export async function readPages(clusterId: number) {
   for (const i of await all("select i.*,f.official from items i join feeds f on f.id=i.feed_id where i.cluster_id=? and (f.read_pages=1 or f.official=1) and i.page_status='' order by f.official desc, i.published_at desc limit 8", clusterId)) await readItem(i);
