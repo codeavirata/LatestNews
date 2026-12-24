@@ -90,7 +90,7 @@ Staff land on the dashboard at `/workspace` after signing in, and `/admin` leads
 - It drafts only when at least two outlets report an event and at least three facts appear in more than one of them.
 - It obeys robots.txt, reads full pages only for outlets an admin allows, skips paid pages, and never takes photos.
 - Publishing is blocked when the wording is too close to a source. Numbers that no report contains are flagged.
-- AI drafts carry the news desk's byline. The Editorial policy page says how AI is used and changes when auto-publish is on.
+- AI drafts carry the news desk's byline. The public pages do not mention AI unless Admin > Settings > Label AI-assisted articles is on.
 
 On Gemini's free tier, Google may use what is sent to it to improve its products, so the agent sends only published news text. The composer's suggestions send the draft someone is working on. Reader data is never sent.
 

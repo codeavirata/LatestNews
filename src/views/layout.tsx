@@ -83,7 +83,7 @@ export const Page = async (p: PageProps) => {
           <header className="masthead">
             <div className="strip"><div className="wrap">
               <p>{todayHi()}</p>
-              <nav aria-label="साइट के बारे में"><a href="/about">हमारे बारे में</a><a href="/editorial-policy">संपादकीय नीति</a><a href="/contact">संपर्क</a></nav>
+              <nav aria-label="साइट के बारे में"><a href="/about">हमारे बारे में</a><a href="/terms">नीति और शर्तें</a><a href="/contact">संपर्क</a></nav>
             </div></div>
             <div className="bar wrap">
               <Logo name={s.site_name} />
@@ -132,10 +132,10 @@ const Foot = ({ s, cats, staff }: { s: Record<string, string>; cats: Row[]; staf
     <div className={emailReady() ? "wrap" : "wrap no-mail"}>
       <div className="foot-brand"><Logo name={s.site_name} /><p>{s.site_description}</p></div>
       <nav aria-label="सभी विषय"><h2>विषय</h2><ul>{cats.map((c) => <li key={c.slug}><a href={`/${c.slug}`}>{c.name}</a></li>)}<li><a href="/series">सीरीज़</a></li></ul></nav>
-      <nav aria-label="साइट की जानकारी"><h2>जानकारी</h2><ul><li><a href="/about">हमारे बारे में</a></li><li><a href="/contact">संपर्क</a></li><li><a href="/editorial-policy">संपादकीय नीति</a></li><li><a href="/corrections">भूल सुधार</a></li><li><a href="/photos">तस्वीरों का श्रेय</a></li>{staff && <li><a href="/workspace">Workspace</a></li>}</ul></nav>
+      <nav aria-label="साइट की जानकारी"><h2>जानकारी</h2><ul><li><a href="/about">हमारे बारे में</a></li><li><a href="/contact">संपर्क</a></li><li><a href="/corrections">भूल सुधार</a></li><li><a href="/photos">तस्वीरों का श्रेय</a></li>{staff && <li><a href="/workspace">Workspace</a></li>}</ul></nav>
       {emailReady() && <section><h2>न्यूज़लेटर</h2><p>सुबह की बड़ी ख़बरें एक ईमेल में।</p><NewsletterForm /></section>}
     </div>
-    <div className="wrap legal"><p>© {new Date().getFullYear()} {s.publisher_name || s.site_name}</p><nav aria-label="नियम"><a href="/privacy">निजता नीति</a><a href="/terms">शर्तें</a><a href="/rss.xml">RSS</a></nav></div>
+    <div className="wrap legal"><p>© {new Date().getFullYear()} {s.publisher_name || s.site_name}</p><nav aria-label="नियम"><a href="/privacy">निजता नीति</a><a href="/terms">नीति और शर्तें</a><a href="/rss.xml">RSS</a></nav></div>
   </footer>
 );
 

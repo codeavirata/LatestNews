@@ -9,7 +9,7 @@ export async function organization() {
     "@context": "https://schema.org", "@type": "NewsMediaOrganization", "@id": `${U}/#org`, name: s.site_name, alternateName: s.site_name_hi, url: U,
     logo: { "@type": "ImageObject", url: `${U}/logo.png`, width: 512, height: 512 },
     ...(s.publisher_name ? { legalName: s.publisher_name } : {}), ...(s.contact_email ? { email: s.contact_email } : {}),
-    publishingPrinciples: `${U}/editorial-policy`, correctionsPolicy: `${U}/corrections`,
+    publishingPrinciples: `${U}/terms`, correctionsPolicy: `${U}/corrections`,
   };
 }
 export async function website() {
