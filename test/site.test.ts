@@ -16,7 +16,7 @@ let who: Record<string, string> = {}, live = 0;
 before(async () => { await migrate(); for (const r of ["writer", "editor", "admin"] as const) who[r] = await staff(r); live = await createArticle({ title: "मानसून की जानकारी", dek: "सार", body, category: "desh", slug: "monsoon", tags: ["मौसम"] }, { status: "published", published_at: Date.now() - 1000 }); });
 
 test("every reader page opens", async () => {
-  for (const p of ["/", "/latest", "/trending", "/desh", "/khel", "/series", "/author/desk", "/news/monsoon", "/tag/मौसम", "/search?q=मानसून", "/bookmarks", "/login", "/signup", "/forgot", "/about", "/contact", "/corrections", "/editorial-policy", "/privacy", "/terms", "/rss.xml", "/rss/desh.xml", "/sitemap.xml", "/news-sitemap.xml", "/robots.txt", "/llms.txt"]) assert.equal((await app.request(p)).status, 200, p);
+  for (const p of ["/", "/latest", "/trending", "/desh", "/khel", "/series", "/author/desk", "/news/monsoon", "/tag/मौसम", "/search?q=मानसून", "/bookmarks", "/login", "/signup", "/forgot", "/about", "/contact", "/corrections", "/privacy", "/terms", "/rss.xml", "/rss/desh.xml", "/sitemap.xml", "/news-sitemap.xml", "/robots.txt", "/llms.txt"]) assert.equal((await app.request(p)).status, 200, p);
   for (const p of ["/nahin", "/news/x", "/ads.txt", "/series/x", "/author/x", "/latest?page=9"]) assert.equal((await app.request(p)).status, 404, p);
 });
 test("search finds variant spellings and ignores odd input", async () => {
@@ -27,7 +27,13 @@ test("article markup is valid and hides sources", async () => {
   const h = await (await app.request("/news/monsoon")).text();
   const ld = [...h.matchAll(/<script type="application\/ld\+json">(.*?)<\/script>/gs)].map((m) => JSON.parse(m[1]));
   const a = ld.find((x) => x["@type"] === "NewsArticle"); assert.equal(a.author["@type"], "Organization"); assert.equal(a.inLanguage, "hi-IN");
-  assert.match(h, /href="\/editorial-policy"/); assert.ok(!h.includes("तथ्यों पर आधारित"));
+  assert.match(h, /href="\/terms"/);
+  for (const p of ["/", "/about", "/privacy", "/author/desk", "/llms.txt"]) assert.doesNotMatch(await (await app.request(p)).text(), /\bAI\b|एआई/, p);
+  const about = await (await app.request("/about")).text(); assert.match(about, /independent digital news and information platform/); assert.match(about, /href="\/contact"/);
+  const terms = await (await app.request("/terms")).text(); assert.match(terms, /User Policy &amp; Terms of Use/); assert.match(terms, /9\. Grievance Redressal/);
+  const old = await app.request("/editorial-policy"); assert.equal(old.status, 302); assert.equal(old.headers.get("location"), "/terms");
+  assert.match(await (await app.request("/contact?topic=grievance")).text(), /value="grievance" selected|selected="" value="grievance"|value="grievance" selected=""/);
+  assert.ok(!h.includes("तथ्यों पर आधारित"));
 });
 test("ads and ads.txt appear only after a publisher ID is set", async () => {
   assert.ok(!(await (await app.request("/")).text()).includes("adsbygoogle"));
