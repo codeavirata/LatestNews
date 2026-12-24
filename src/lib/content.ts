@@ -112,6 +112,11 @@ export async function setPinned(ids: number[]) {
   await run("update articles set featured=0 where featured>0 and status='published'");
   for (const [i, id] of [...new Set(ids)].slice(0, 9).entries()) await run("update articles set featured=? where id=? and status='published'", i + 1, id);
 }
+/** The tags that recent stories share most, for the row under the menu. */
+export const talking = async (limit = 10): Promise<string[]> =>
+  (await all(`select t.value tag from (select tags,published_at from articles where status='published' order by published_at desc limit 60) a, json_each(a.tags) t
+    group by t.value order by count(*) desc, max(a.published_at) desc limit ?`, limit)).map((r) => String(r.tag));
+
 /** The breaking news line, or nothing once its time is over. */
 export async function breaking(): Promise<{ text: string; href: string } | null> {
   const s = await settings();
