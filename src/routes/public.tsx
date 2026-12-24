@@ -1,3 +1,4 @@
+import { NEXT } from "../agent/brief.ts";
 import { Fragment } from "react";
 import { Hono, type Context } from "hono";
 import { Badge } from "@astryxdesign/core/Badge";
@@ -210,6 +211,9 @@ export async function articlePage(c: Context<Env>, a: Row, preview = false) {
   const ps = [...a.body.matchAll(/<\/p>(?=<(p|h2))/g)].filter((m) => !open(m.index!));
   const cut = words(plain(a.body)).length > 220 && ps.length > 5 ? ps[3].index! + 4 : a.body.length;
   const ads = !a.no_ads && !preview;
+  // A story with a "what happens next" ending shows its key numbers just before it. Others show theirs at the top.
+  const next = points.length ? a.body.lastIndexOf(`<h2>${NEXT}</h2>`) : -1, end = next > 0 ? next : a.body.length, half = Math.min(cut, end);
+  const box = points.length > 0 && <section className="points"><H level={2}>{next > 0 ? "मुख्य आँकड़े और तारीख़ें" : "मुख्य बातें"}</H><ul className="facts">{points.map((p) => <li key={p}>{p}</li>)}</ul></section>;
   return page(c, <Page title={a.title} description={a.seo_description || a.dek || clip(plain(a.body), 155)} path={`/news/${a.slug}`} user={user} type="article" article={a} section={a.category} ads={ads} noindex={preview}
       image={a.cover_id ? `/media/${a.cover_id}` : undefined} jsonLd={[await newsArticle(a), breadcrumbs([[a.cat_name, `/${a.category}`], [a.title, `/news/${a.slug}`]])]}
       rail={latest.length > 0 && <Unit title="ताज़ा ख़बरें" href="/latest">{latest.map((x) => <Card key={x.id} a={x} size="text" />)}</Unit>}>
@@ -238,10 +242,11 @@ export async function articlePage(c: Context<Env>, a: Row, preview = false) {
           : drawn.stock ? <figure><Cover a={drawn} eager /><figcaption>प्रतीकात्मक तस्वीर। {drawn.stock.author}, <a href={drawn.stock.license_url} rel="license noopener">{drawn.stock.license}</a></figcaption></figure> : null}
           {a.is_sample ? <Banner status="info" title="यह साइट दिखाने के लिए रखा गया नमूना लेख है।" /> : null}
           {s.show_ai_label === "1" && a.origin === "ai" && <Banner status="info" title="यह ख़बर AI की मदद से तैयार की गई है।" />}
-          {points.length > 0 && <section className="points"><H level={2}>मुख्य बातें</H><ul className="facts">{points.map((p) => <li key={p}>{p}</li>)}</ul></section>}
-          <Raw className="body" html={a.body.slice(0, cut)} />
-          {ads && cut < a.body.length && <Ad slot="article" user={user} />}
-          {cut < a.body.length && <Raw className="body" html={a.body.slice(cut)} />}
+          {next <= 0 && box}
+          <Raw className="body" html={a.body.slice(0, half)} />
+          {ads && half < end && <Ad slot="article" user={user} />}
+          {half < end && <Raw className="body" html={a.body.slice(half, end)} />}
+          {next > 0 && <>{box}<Raw className="body" html={a.body.slice(end)} /></>}
           {corrections.length > 0 && <section className="note" id="corrections"><H level={2}>भूल सुधार</H>{corrections.map((x, i) => <p key={i}>{dateTimeHi(x.created_at)}: {x.note}</p>)}</section>}
           {outlets.length > 0 && <p className="small">इन संस्थानों की रिपोर्टों के तथ्यों पर आधारित: {outlets.map((o, i) => <Fragment key={o.outlet}>{i > 0 && ", "}<a href={o.url} rel="noopener nofollow">{o.outlet}</a></Fragment>)}</p>}
           {tags.length > 0 && <div className="tags">{tags.map((t) => <Token key={t} size="lg" label={t} href={`/tag/${encodeURIComponent(t)}`} />)}</div>}

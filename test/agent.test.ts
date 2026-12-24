@@ -39,7 +39,7 @@ const server = createServer((req, res) => {
   if (req.url!.endsWith(".png")) return void res.end(png(1200, 700));
   if (req.url!.startsWith("/closed")) return void res.end("<rss><channel></channel></rss>");
   let b = ""; req.on("data", (d) => (b += d)).on("end", () => {
-    const q = JSON.parse(b); seen.push({ url: req.url, user: q.contents[0].parts[0].text }); res.statusCode = status;
+    const q = JSON.parse(b); seen.push({ url: req.url, system: q.systemInstruction.parts[0].text, user: q.contents[0].parts[0].text }); res.statusCode = status;
     const asks = (t: string) => q.systemInstruction.parts[0].text.includes(t), answer = (o: object) => res.end(JSON.stringify({ candidates: [{ finishReason: "STOP", content: { parts: [{ text: JSON.stringify(o) }] } }] }));
     if (status === 200 && asks("fact checker")) return void answer({ unsupported: doubt ? [{ statement: "ग़लत बात", problem: "No report says so." }] : [] });
     if (status === 200 && reword && asks("You are a copy editor")) return void answer({ names: ["रामगढ़"], texts: q.contents[0].parts[0].text.split("\n\n").map((t: string, i: number) => ({ number: i + 1, text: reword!(t.split("\n")[0].replace(/^\d+\. /, "")) })) });
@@ -76,6 +76,8 @@ test("reads feeds, groups one event, drafts it for review and publishes nothing"
   assert.equal(JSON.parse(a.checks).tooClose, false); assert.deepEqual(JSON.parse(a.checks).single, ["सिर्फ़ एक जगह छपी बात"]);
   // The writer is given facts only, never the outlets' sentences, and is told which facts rest on one outlet.
   const w = seen.find((s) => !s.url.includes("lite")).user; assert.ok(!w.includes("नदी पर बने नए पुल का शनिवार")); assert.match(w, /सिर्फ़ एक जगह छपी बात \[one outlet only\]/);
+  // The writer works from the owner's prompts, with the length an admin set.
+  const rules = seen.find((s) => !s.url.includes("lite")).system; assert.match(rules, /at most 12 words/); assert.match(rules, /Write 500 to 750 words/); assert.match(rules, /आपके लिए इसका क्या मतलब है/); assert.match(rules, /never state one of them as settled/);
   assert.match((await one("select last_error from feeds where outlet='बंद'"))!.last_error, /robots/);
 });
 test("a draft that copies a source cannot be published", async () => {
