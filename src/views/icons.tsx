@@ -18,6 +18,11 @@ const PATHS = {
   quote: "M10 7H5v6h5zM10 13c0 2.5-1.5 4-4 4.5M19 7h-5v6h5zM19 13c0 2.5-1.5 4-4 4.5",
   image: "M4 5h16v14H4zM4 16l5-5 4 4 2-2 5 4M15 9h.01",
   video: "M3 6h18v12H3zM10 9.5v5l4.5-2.5z",
+  pen: "M4 20l1-4.5L16 4.5l3.5 3.5L8.5 19zM14 6.5 17.5 10",
+  back: "M20 12H5M11 6l-6 6 6 6",
+  down: "m6 9 6 6 6-6",
+  spark: "M11 4l1.8 5.2L18 11l-5.2 1.8L11 18l-1.8-5.2L4 11l5.2-1.8zM18.5 15v5M16 17.5h5",
+  bell: "M6 17V11a6 6 0 0 1 12 0v6l1.5 1h-15zM10 21h4",
   table: "M4 5h16v14H4zM4 10h16M4 14.5h16M12 5v14",
 } as const;
 export type IconName = keyof typeof PATHS;

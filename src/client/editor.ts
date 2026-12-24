@@ -102,8 +102,8 @@ const alertLine = (t: string) => { const s = $("#saved"); if (s) { s.textContent
 /* ================= Composer ================= */
 if ($("#composer")) start();
 function start() {
-  const st = JSON.parse($("#composer").dataset.state!) as { id: number; version: number; status: string; body: string; live: boolean; cover: number | null };
-  let dirty = false, timer = 0, saving: Promise<boolean> | null = null, cover = st.cover;
+  const st = JSON.parse($("#composer").dataset.state!) as { id: number; version: number; status: string; body: string; live: boolean; cover: number | null; close: boolean; doubts: number };
+  let dirty = false, edited = false, timer = 0, saving: Promise<boolean> | null = null, cover = st.cover;
 
   const menu = document.createElement("ul"); menu.className = "slash"; menu.hidden = true; menu.setAttribute("role", "listbox"); document.body.append(menu);
   const blocks: [string, string, () => void][] = [
@@ -195,7 +195,7 @@ function start() {
   editor.on("transaction", tools);
 
   /* ---- saving ---- */
-  const say = (t: string, bad = false) => { const s = $("#saved"); s.textContent = t; s.classList.toggle("bad", bad); };
+  const say = (t: string, bad = false) => { const s = $("#saved"); s.textContent = t; s.classList.toggle("bad", bad); const p = $("#p-err"); if (p) p.textContent = bad ? t : ""; };
   const data = () => ({
     version: st.version, title: val("#title"), dek: val("#dek"), body: editor.getHTML(), category: val("#category"), series_id: val("#series"), author_id: val("#author"), cover_id: cover,
     tags: val("#tags").split(/[,،]/), key_points: val("#points").split("\n"), seo_title: val("#seo-title"), seo_description: val("#seo-desc"), slug: val("#slug"),
@@ -214,17 +214,17 @@ function start() {
     })();
     const ok = await saving; saving = null; return ok;
   }
-  function touch() { dirty = true; seo(); if (st.live) return say("Changes are not live yet"); say("Not saved yet"); clearTimeout(timer); timer = window.setTimeout(() => save(), 2000); }
+  function touch() { dirty = edited = true; seo(); if (st.live) return say("Changes are not live yet"); say("Not saved yet"); clearTimeout(timer); timer = window.setTimeout(() => save(), 2000); }
   addEventListener("beforeunload", (e) => { if (dirty) e.preventDefault(); });
   addEventListener("keydown", (e) => { if ((e.ctrlKey || e.metaKey) && e.key === "s") { e.preventDefault(); save(st.live); } if (e.key === "Escape" && document.body.classList.contains("focus")) document.body.classList.remove("focus"); });
-  document.querySelectorAll("#composer input,#composer textarea,#composer select").forEach((el) => { if (!["keyword", "at", "note", "correction", "new-note"].includes(el.id)) el.addEventListener("input", touch); });
+  document.querySelectorAll("#composer input,#composer textarea,#composer select").forEach((el) => { if (!["keyword", "correction", "new-note"].includes(el.id)) el.addEventListener("input", touch); });
   $("#keyword").addEventListener("input", seo);
   async function act(name: string, body: object = {}) {
     if (!st.live && !(await save())) return;
     const r = await fetch(`/workspace/api/${st.id}/${name}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ version: st.version, ...body }) }).catch(() => null);
     const j = await r?.json().catch(() => null);
     if (!r?.ok) {
-      const box = $("#reword-box"); if (box && /too close/.test(j?.error ?? "")) { box.hidden = false; box.closest("details")!.open = true; box.scrollIntoView({ block: "center" }); }
+      const box = $("#reword-box"); if (box && /too close/.test(j?.error ?? "")) { st.close = true; edited = false; seo(); box.hidden = false; dialog("#d-publish")?.close(); box.closest("details")!.open = true; box.scrollIntoView({ block: "center" }); }
       return say(j?.error ?? "That did not work. Try again.", true);
     }
     dirty = false; location.href = j.go;
@@ -256,7 +256,11 @@ function start() {
     say("Gemini is rewording. Please do not edit until it is done."); let lost = 0;
     for (;;) { await new Promise((f) => setTimeout(f, 4000)); r = await send("reworded", {}); if (r.go) { dirty = false; location.href = r.go; return; } if (r.error && ++lost > 5) return stop(r.error); }
   });
-  on("#publish", () => act("publish")); on("#submit", () => act("submit")); on("#changes", () => act("changes", { note: val("#note") }));
+  on("#publish", () => {
+    seo(); $("#p-title").textContent = val("#title") || "(शीर्षक नहीं है)"; const s = $("#category") as HTMLSelectElement; $("#p-cat").textContent = s.selectedOptions[0]?.text ?? "";
+    $("#p-cover").replaceChildren(...[...$("#cover").children].map((x) => x.cloneNode())); $("#p-err").textContent = ""; dialog("#d-publish").showModal();
+  });
+  on("#publish-now", () => act("publish")); on("#submit", () => act("submit")); on("#changes", () => act("changes", { note: val("#note") }));
   on("#schedule", () => act("schedule", { at: new Date(val("#at")).getTime() })); on("#add-correction", () => act("correction", { note: val("#correction") }));
   on("#update-live", () => save(true)); on("#recheck", async () => { dirty = true; if (await save()) location.reload(); });
   on("#copy", () => act("copy"));
@@ -288,14 +292,15 @@ function start() {
     if (r.error) { box.textContent = r.error; return; }
     const rows = Object.entries<string | string[]>(r).filter(([k]) => !($(FIELDS[k]) as HTMLInputElement).disabled).flatMap(([k, v]) => (k === "headlines" ? (v as string[]).map((x) => [k, x]) : [[k, k === "tags" ? (v as string[]).join(", ") : Array.isArray(v) ? v.join("\n") : v]])).filter(([, v]) => v);
     box.replaceChildren(...rows.map(([k, v]) => {
-      const d = document.createElement("div"), l = document.createElement("span"), t = document.createElement("p"), use = document.createElement("button"); d.className = "idea"; l.className = "soft"; l.textContent = LABELS[k]; t.textContent = v; t.lang = k === "slug" ? "en" : "hi"; use.type = "button"; use.className = "quiet"; use.textContent = "Use";
+      const d = document.createElement("div"), l = document.createElement("span"), t = document.createElement("p"), use = document.createElement("button"); d.className = "idea"; l.className = "soft"; l.textContent = LABELS[k]; t.textContent = v; t.lang = k === "slug" ? "en" : "hi"; use.type = "button"; use.className = "quiet"; use.textContent = "Use this";
       use.onclick = () => { fill(k, v); use.textContent = "Used"; }; d.append(l, t, use); return d;
     }));
     if (!rows.length) box.textContent = "No suggestions came back. Try again.";
   }));
   twice("#unpublish", "unpublish"); twice("#delete", "delete");
   on("#focus", () => document.body.classList.toggle("focus"));
-  on("#preview", async () => { if (!st.live) await save(); $<HTMLIFrameElement>("#d-preview iframe").src = `/workspace/preview/${st.id}?t=${Date.now()}`; dialog("#d-preview").showModal(); });
+  const preview = async () => { if (!st.live) await save(); $<HTMLIFrameElement>("#d-preview iframe").src = `/workspace/preview/${st.id}?t=${Date.now()}`; dialog("#d-preview").showModal(); };
+  on("#preview", preview); on("#preview-2", preview);
   on("#history", async () => {
     if (!st.live) await save();
     dialog("#d-history").showModal();
@@ -311,8 +316,35 @@ function start() {
       li.append(b); return li;
     }));
   });
-  const showCover = (id: number | null) => { cover = id; $("#cover").innerHTML = id ? `<img src="/media/${id}" alt="">` : ""; $("#drop-cover").hidden = !id; touch(); };
+  const showCover = (id: number | null) => { cover = id; $("#cover").innerHTML = id ? `<img src="/media/${id}" alt="">` : ""; $("#drop-cover").hidden = !id; $("#pick-cover").textContent = id ? "Change photo" : "Add a photo"; touch(); };
   on("#pick-cover", () => openImages((m) => showCover(m.id))); on("#drop-cover", () => showCover(null));
+
+  /* ---- what is left to do ---- */
+  /** Opens the folded part a field stands in, then goes to the field. */
+  const goTo = (id: string) => { dialog("#d-publish")?.close(); const el = $(id), d = el.closest("details"); if (d) d.open = true; if (el.tagName === "BUTTON") return el.click(); el.scrollIntoView({ block: "center" }); el.focus(); };
+  function ready(chars: number) {
+    // Each step: is it done, what it says when done and when not, where to do it, and whether publishing waits for it.
+    const steps: [boolean, string, string, () => void, boolean][] = [
+      [!!val("#title").trim(), "Headline", "Write a headline", () => goTo("#title"), true],
+      [!!val("#dek").trim(), "Summary line", "Write a summary line", () => goTo("#dek"), false],
+      [chars >= 200, "Story", "Write the story, at least 200 letters", () => { dialog("#d-publish")?.close(); editor.commands.focus("end"); }, true],
+      [!!cover, "Cover photo", "Add a cover photo", () => goTo("#pick-cover"), false],
+    ];
+    const checks = $("#recheck")?.closest("details");
+    const open = () => { dialog("#d-publish")?.close(); if (checks) { checks.open = true; checks.scrollIntoView({ block: "nearest" }); } };
+    // Once the text changes the old answer no longer holds, and the server checks again when it is published.
+    if (st.close && edited) steps.push([false, "", "Check the new wording against the sources", () => $("#recheck")?.click(), false]);
+    else if (st.close) steps.push([false, "", "Reword passages too close to a source", open, true]);
+    if (st.doubts) steps.push([false, "", st.doubts === 1 ? "Check one point the AI is unsure of" : `Check ${st.doubts} points the AI is unsure of`, open, false]);
+    const must = steps.filter((x) => !x[0] && x[4]).length, rest = steps.filter((x) => !x[0]).length;
+    $("#ready-line").textContent = must ? "Before you publish" : rest ? "Ready, but could be better" : "Ready to publish";
+    document.querySelectorAll("[data-ready]").forEach((ul) => ul.replaceChildren(...steps.map(([ok, done, todo, go, needed]) => {
+      const li = document.createElement("li"); li.className = ok ? "ok" : needed ? "must" : "could";
+      if (ok) { li.textContent = done; const h = document.createElement("span"); h.className = "hide"; h.textContent = ", done"; li.append(h); return li; }
+      const b = document.createElement("button"); b.type = "button"; b.textContent = todo; b.onclick = go; li.append(b); if (needed) { const n = document.createElement("span"); n.className = "soft"; n.textContent = "Needed"; li.append(n); } return li;
+    })));
+    const now = $("#publish-now") as HTMLButtonElement | null, later = $("#schedule") as HTMLButtonElement | null; if (now) now.disabled = !!must; if (later) later.disabled = !!must;
+  }
 
   /* ---- SEO ---- */
   function seo() {
@@ -321,6 +353,7 @@ function start() {
     $("#count").textContent = `${n} ${n === 1 ? "word" : "words"}, ${Math.max(1, Math.round(n / 200))} min read`;
     $("#n-title").textContent = `${[...title].length}/60`; $("#n-desc").textContent = `${[...desc].length}/155`;
     $("#s-url").textContent = `${location.host} › news › ${slug}`; $("#s-title").textContent = title || "शीर्षक"; $("#s-desc").textContent = desc || "यहां ख़बर का सार दिखेगा।";
+    ready(text.trim().length);
     const has = (s: string) => s.toLowerCase().includes(kw);
     const first = text.split("\n").find((p) => p.trim()) ?? "", imgs = [...$("#editor").querySelectorAll("img:not(.ProseMirror-separator)")];
     const rows: [boolean, string][] = [
@@ -332,6 +365,6 @@ function start() {
     $("#seo-checks").replaceChildren(...rows.map(([ok, t]) => { const li = document.createElement("li"); li.className = ok ? "ok" : "todo"; li.textContent = `${ok ? "Done" : "To do"}: ${t}`; return li; }));
   }
   const grow = (t: HTMLTextAreaElement) => { t.style.height = "auto"; t.style.height = `${t.scrollHeight}px`; };
-  for (const id of ["#title", "#dek"]) { const t = $<HTMLTextAreaElement>(id); t.addEventListener("input", () => grow(t)); t.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); id === "#title" ? $("#dek").focus() : editor.commands.focus("start"); } }); document.fonts.ready.then(() => grow(t)); grow(t); }
+  for (const id of ["#title", "#dek"]) { const t = $<HTMLTextAreaElement>(id); t.addEventListener("input", () => grow(t)); t.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); id === "#title" ? $("#dek").focus() : (editor.commands.focus("start"), editor.view.focus()); } }); document.fonts.ready.then(() => grow(t)); grow(t); }
   seo(); tools();
 }

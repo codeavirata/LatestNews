@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { Hono } from "hono";
+import { agentRunning } from "../agent/run.ts";
 import { config } from "../config.ts";
 import { all, audit, categories, now, one, run, setSetting, settings, type Row } from "../db.ts";
 import type { Env } from "../types.ts";
@@ -10,6 +11,7 @@ import { dayKey, parseList } from "../lib/text.ts";
 import { brief, DeleteLink, Desk, Field, STATUS, Status, when } from "../views/admin-layout.tsx";
 import { dayLabel, ReadsChart, readsPerDay } from "../views/chart.tsx";
 import { DayLine, dayStart } from "../views/dayline.tsx";
+import { Icon, type IconName } from "../views/icons.tsx";
 import { Pick } from "../views/form.tsx";
 import { page } from "../views/render.ts";
 import { body, go, notes, num } from "./helpers.ts";
@@ -41,82 +43,102 @@ async function setup(): Promise<{ label: string; done: boolean; href: string; ho
     { label: "Let search engines in", done: s.noindex !== "1", href: "/admin/settings", how: "In Settings, once real articles are up" },
   ];
 }
-/** Things that went wrong or wait for a decision. Empty when all is well. */
-async function attention(u: Row): Promise<{ text: string; href: string }[]> {
-  const out: { text: string; href: string }[] = [], s = await settings(), day = now() - 864e5;
-  const add = (n: number, text: (n: number) => string, href: string) => { if (n) out.push({ text: text(n), href }); };
-  add(await count("from articles where status='review' and review_note like 'Scheduled publish stopped%'"), (n) => `${many(n, "scheduled article")} did not go live`, "/workspace/articles?status=review");
-  add(await count("from articles where status='review' and json_extract(checks,'$.tooClose')=1"), (n) => `${many(n, "draft")} too close to a source`, "/workspace/articles?status=review");
-  add(await count("from assignments where done=0 and due_day<>'' and due_day<?", dayKey()), (n) => `${many(n, "assignment")} past the due date`, "/workspace/planner");
-  add(await count("from articles where status='published' and is_sample=0 and cover_id is null"), (n) => `${many(n, "live article")} without a cover image`, "/workspace/articles?status=published&needs=cover");
+type Todo = { text: string; why: string; act: string; href: string };
+/** Things that went wrong or wait for a decision, each with the one button that deals with it. Empty when all is well. */
+async function attention(u: Row): Promise<Todo[]> {
+  const out: Todo[] = [], s = await settings(), day = now() - 864e5;
+  const add = (n: number, text: (n: number) => string, why: string, act: string, href: string) => { if (n) out.push({ text: text(n), why, act, href }); };
+  add(await count("from articles where status='review' and review_note like 'Scheduled publish stopped%'"), (n) => `${many(n, "scheduled article")} did not go live`, "Something was missing at the planned time. The note on the article says what.", "Open review", "/workspace/articles?status=review");
+  add(await count("from articles where status='review' and json_extract(checks,'$.tooClose')=1"), (n) => `${many(n, "draft")} too close to a source`, "Matching passages must be reworded before it can be published.", "Reword", "/workspace/articles?status=review");
+  add(await count("from assignments where done=0 and due_day<>'' and due_day<?", dayKey()), (n) => `${many(n, "assignment")} past the due date`, "Give it a new writer, or mark it done.", "Open planner", "/workspace/planner");
+  add(await count("from articles where status='published' and is_sample=0 and cover_id is null"), (n) => `${many(n, "live article")} without a cover image`, "Readers see a general section photo until you add one.", "Add photos", "/workspace/articles?status=published&needs=cover");
   if (atLeast(u, "admin")) {
-    add(await count("from messages where handled=0"), (n) => `${many(n, "reader message")} to answer`, "/admin/messages");
-    add(await count("from feeds where enabled=1 and last_error<>''"), (n) => `${many(n, "news outlet")} could not be read`, "/admin/agent");
-    add(await count("from outbox where status='failed' and created_at>?", day), (n) => `${many(n, "email")} failed to send`, "/admin/email");
-    const last = await one("select * from agent_runs order by id desc limit 1");
-    if (s.agent_enabled === "1" && (!last || now() - last.started_at > Number(s.agent_interval_min) * 60e3 * 3)) out.push({ text: "The news agent has not run on time", href: "/admin/agent" });
+    add(await count("from messages where handled=0"), (n) => `${many(n, "reader message")} to answer`, "Sent through the contact page.", "Read messages", "/admin/messages");
+    add(await count("from feeds where enabled=1 and last_error<>''"), (n) => `${many(n, "news outlet")} could not be read`, "The news agent works on with the others.", "See which", "/admin/agent");
+    add(await count("from outbox where status='failed' and created_at>?", day), (n) => `${many(n, "email")} failed to send`, "In the last 24 hours.", "See why", "/admin/email");
+    const last = await one("select started_at from agent_runs order by id desc limit 1");
+    if (s.agent_enabled === "1" && (!last || now() - last.started_at > Number(s.agent_interval_min) * 60e3 * 3)) out.push({ text: "The news agent has not run on time", why: "Start it by hand to see if it works.", act: "Open", href: "/admin/agent" });
   }
   return out;
 }
+const Todos = ({ rows }: { rows: Todo[] }) => <ul className="plain todo">{rows.map((t) => <li key={t.text}><div><b>{t.text}</b><span className="soft">{t.why}</span></div><a className="button quiet" href={t.href} aria-label={`${t.act}: ${t.text}`}>{t.act}</a></li>)}</ul>;
+const Pic = ({ id }: { id: number | null }) => <span className="pic">{id ? <img src={`/media/${id}`} alt="" width="84" height="56" loading="lazy" /> : <span className="soft">No photo</span>}</span>;
+/** One main job: a form when it starts something at once, a link when it opens a page. */
+const Job = ({ icon, name, about, to, post }: { icon: IconName; name: string; about: string; to: string; post?: boolean }) => {
+  const inner = <><Icon name={icon} /><span><b>{name}</b><span className="soft">{about}</span></span></>;
+  return post ? <form method="post" action={to}><button className="job">{inner}</button></form> : <a className="job" href={to}>{inner}</a>;
+};
+
 newsroom.get("/workspace", async (c) => {
   // The article list lived here before, so its old links still work.
   const old = new URL(c.req.url).search;
   if (/[?&](status|q)=/.test(old)) return c.redirect(`/workspace/articles${old}`);
-  const u = c.get("user")!, editor = atLeast(u, "editor"), today = dayKey(), from = dayStart(), own = editor ? "" : `and author_id=${Number(u.id)}`;
+  const u = c.get("user")!, editor = atLeast(u, "editor"), admin = atLeast(u, "admin"), today = dayKey(), from = dayStart();
   const mine = await all("select id,title,status,updated_at from articles where author_id=? and origin='human' and status in ('draft','changes','review') order by status='changes' desc, updated_at desc limit 6", u.id);
   const jobs = await all("select * from assignments where done=0 and assignee_id=? order by due_day='', due_day limit 6", u.id);
-  const out = await all(`select id,title,published_at from articles where status='published' and is_sample=0 and published_at>=? ${own} order by published_at`, from);
-  const next = await all(`select id,title,publish_at from articles where status='scheduled' ${own} order by publish_at limit 200`);
-  const later = next.filter((a) => a.publish_at >= now() && a.publish_at < from + 864e5), last = out.at(-1);
   const top = await all(`select a.id,a.title,a.slug,sum(v.count) n from views v join articles a on a.id=v.article_id where v.day>=? and a.status='published' ${editor ? "" : `and a.author_id=${Number(u.id)}`} group by a.id order by n desc limit 6`, editor ? today : dayKey(now() - 6 * 864e5));
   const date = new Date().toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata", weekday: "long", day: "numeric", month: "long" });
-  const day = <section className="sheet today" aria-label="Today">
-    <p className="sum">{out.length ? `${many(out.length, editor ? "story" : "story of yours", editor ? "stories" : "stories of yours")} out today` : editor ? "No story is out yet today" : "None of your stories is out yet today"}{later.length ? `, ${num(later.length)} still to come.` : "."}</p>
-    <DayLine out={out} next={later} />
-    <dl className="ends"><div><dt>Last out</dt><dd>{last ? <><a lang="hi" href={`/workspace/edit/${last.id}`}>{last.title}</a> <span className="soft">{brief(last.published_at)}</span></> : "Nothing yet today"}</dd></div>
-      <div><dt>Next out</dt><dd>{next[0] ? <><a lang="hi" href={`/workspace/edit/${next[0].id}`}>{next[0].title || "(No headline)"}</a> <span className="soft">{brief(next[0].publish_at)}</span></> : <>Nothing is scheduled. <a href="/workspace/planner">Open the planner</a></>}</dd></div></dl>
-  </section>;
-  const work = <Part title="Your work" href="/workspace/articles?by=me">
-    <Lines empty="You have no open articles or assignments." rows={[
-      ...jobs.map((j) => ({ id: -j.id, title: j.title, href: j.article_id ? `/workspace/edit/${j.article_id}` : "/workspace/planner", side: j.due_day ? `Due ${dayLabel(j.due_day)}` : "Assigned to you" })),
-      ...mine.filter((a) => !jobs.some((j) => j.article_id === a.id)).map((a) => ({ id: a.id, title: a.title, side: <Status of={a.status} />, drop: editor || a.status === "draft" })),
-    ]} /></Part>;
-  const read = <Part title={editor ? "Most read today" : "Your most read, last 7 days"} href={atLeast(u, "admin") ? "/admin/analytics" : undefined} more="Analytics"><Lines empty="No reads counted yet." rows={top.map((a) => ({ id: a.id, title: a.title, href: `/news/${a.slug}`, side: num(a.n) }))} /></Part>;
+  const own = [
+    ...jobs.map((j) => ({ id: -j.id, title: j.title, href: j.article_id ? `/workspace/edit/${j.article_id}` : "/workspace/planner", side: j.due_day ? `Due ${dayLabel(j.due_day)}` : "Assigned to you" })),
+    ...mine.filter((a) => !jobs.some((j) => j.article_id === a.id)).map((a) => ({ id: a.id, title: a.title, side: <Status of={a.status} />, drop: editor || a.status === "draft" })),
+  ];
+  const work = <Part title={editor ? "Your own articles" : "Your work"} href="/workspace/articles?by=me"><Lines empty="You have no open articles or assignments. Press Write an article to start one." rows={own} /></Part>;
+  const read = <Part title={editor ? "Most read today" : "Your most read, last 7 days"} href={admin ? "/admin/analytics" : undefined} more="Analytics"><Lines empty="No reads counted yet." rows={top.map((a) => ({ id: a.id, title: a.title, href: `/news/${a.slug}`, side: num(a.n) }))} /></Part>;
+  const write = <Job icon="pen" name="Write an article" about="Opens a blank page" to="/workspace/new" post />;
   if (!editor) {
     const n = Object.fromEntries((await all("select status,count(*) n from articles where author_id=? group by status", u.id)).map((r) => [r.status, r.n]));
-    return page(c, <Desk title={date} path="/workspace" user={u} {...notes(c)}>
-      {day}
+    return page(c, <Desk title="Command center" path="/workspace" user={u} actions={<span className="soft">{date}</span>} {...notes(c)}>
+      <div className="jobs">{write}<Job icon="list" name="See the plan" about="Who writes what, and when" to="/workspace/planner" /><Job icon="image" name="Add photos" about="Upload pictures to use later" to="/workspace/media" /></div>
       <div className="split"><div className="sheet">{work}</div><div className="sheet">
         <Part title="All your articles"><ul className="plain lines">{["draft", "review", "changes", "scheduled", "published"].map((k) => <li key={k}><a href={`/workspace/articles?by=me&status=${k}`}>{STATUS[k]}</a><span className="soft">{num(n[k])}</span></li>)}</ul></Part>{read}</div></div>
     </Desk>);
   }
-  const waiting = await count("from articles where status='review'");
-  const review = await all("select a.id,a.title,a.origin,a.updated_at,a.checks,u.name from articles a left join users u on u.id=a.author_id where a.status='review' order by a.updated_at desc limit 8");
-  const data = await readsPerDay(14), todo = await attention(u), flash = await breaking();
-  const steps = atLeast(u, "admin") ? await setup() : [], left = steps.filter((x) => !x.done);
+  const s = await settings(), waiting = await count("from articles where status='review'"), out = await count("from articles where status='published' and is_sample=0 and published_at>=?", from);
+  const review = await all("select a.id,a.title,a.origin,a.updated_at,a.checks,a.cover_id,u.name,k.name cat from articles a join categories k on k.slug=a.category left join users u on u.id=a.author_id where a.status='review' order by a.updated_at desc limit 5");
+  const next = await one("select id,title,publish_at from articles where status='scheduled' order by publish_at limit 1");
+  const lead = (await listPublished("a.featured=1", [], 1))[0] ?? (await listPublished("1=1", [], 1))[0];
+  const data = await readsPerDay(14), todo = await attention(u), flash = await breaking(), run = admin ? await one("select * from agent_runs order by id desc limit 1") : null;
+  const steps = admin ? await setup() : [], left = steps.filter((x) => !x.done);
   const log = await all("select x.*,u.name,a.title from audit x left join users u on u.id=x.user_id left join articles a on x.target='article:'||a.id where x.action like 'article.%' or x.action='agent.draft' order by x.id desc limit 8");
-  return page(c, <Desk title={date} path="/workspace" user={u} {...notes(c)}>
-      {flash && <p className="live-line"><b>Breaking line is on the site:</b> <span lang="hi">{flash.text}</span> <a href="/workspace/home">Change</a></p>}
-      {day}
+  const auto = s.autopublish !== "1" ? ["Off", "You publish every story yourself."] : Number(s.autopublish_paused_until) > now() ? ["Paused", `Until ${brief(Number(s.autopublish_paused_until))}.`] : s.autopublish_mode === "trial" ? ["Trial", "It judges stories, but publishes nothing."] : ["On", `Up to ${s.autopublish_daily} stories a day go out by themselves.`];
+  const busy = agentRunning();
+  return page(c, <Desk title="Command center" path="/workspace" user={u} actions={<span className="soft">{date}</span>} {...notes(c)}>
+      <div className="jobs">
+        {write}
+        {admin && (busy ? <Job icon="spark" name="AI is at work" about="See what it is doing" to="/admin/agent" /> : <Job icon="spark" name="Get stories from AI" about="Reads the news and writes drafts" to="/admin/agent/run" post />)}
+        <Job icon="bell" name={flash ? "Change breaking news" : "Show breaking news"} about={flash ? "A line is on the site now" : "A red line on every page"} to="/workspace/home" />
+        <Job icon="home" name="Choose top stories" about="What readers see first" to="/workspace/home#top" />
+      </div>
       <div className="split">
         <div className="sheet">
-          {todo.length > 0 && <Part title="Needs attention"><ul className="plain todo">{todo.map((t) => <li key={t.text}><a href={t.href}>{t.text}</a></li>)}</ul></Part>}
-          <Part title={waiting ? `${many(waiting, "story", "stories")} waiting for review` : "Review"} href="/workspace/articles?status=review" more="Open review"><Lines empty="Nothing is waiting for review." rows={review.map((a) => ({ id: a.id, title: a.title, drop: true, side: <>{JSON.parse(a.checks || "{}").tooClose && <span className="chip bad">Too close to a source</span>}{a.origin === "ai" ? "AI draft" : a.name ?? "News desk"}, {brief(a.updated_at)}</> }))} /></Part>
-          {work}
-          <Part title="Latest activity" href={atLeast(u, "admin") ? "/admin/audit" : undefined} more="Audit log">{log.length ? <ul className="plain lines">{log.map((r) => <li key={r.id}><p><b>{r.name ?? (r.action === "agent.draft" ? "News agent" : "The schedule")}</b> {DID[r.action] ?? r.action.replace(/^article\./, "").replace(/_/g, " ")} <span lang="hi">{r.title ? <a href={`/workspace/edit/${r.target.slice(8)}`}>{r.title}</a> : r.action === "article.delete" ? r.detail || "(No headline)" : r.target ? <span lang="en">an article that is now deleted</span> : null}</span></p><span className="soft">{brief(r.created_at)}</span></li>)}</ul> : <p className="soft">Nothing has happened yet.</p>}</Part>
+          <Part title={waiting ? `${many(waiting, "story", "stories")} waiting for your yes` : "Nothing waits for review"} href={waiting > review.length ? "/workspace/articles?status=review" : undefined} more={`See all ${num(waiting)}`}>
+            {review.length ? <ul className="plain queue">{review.map((a) => { const close = JSON.parse(a.checks || "{}").tooClose; return <li key={a.id}><Pic id={a.cover_id} /><div><a lang="hi" href={`/workspace/edit/${a.id}`}>{a.title || "(No headline)"}</a><span className="soft"><span lang="hi">{a.cat}</span>, {a.origin === "ai" ? "written by AI" : `by ${a.name ?? "the news desk"}`}, {brief(a.updated_at)}</span>{close && <span className="bad">Too close to a source. Reword it first.</span>}</div><a className="button quiet" href={`/workspace/edit/${a.id}`} aria-label={`Read: ${a.title || "article without a headline"}`}>Read</a></li>; })}</ul>
+              : <p className="soft">Stories from your writers and from the AI appear here. You read them and press Publish.</p>}</Part>
+          {todo.length > 0 && <Part title="Needs fixing"><Todos rows={todo} /></Part>}
+          {own.length > 0 && work}
+          {left.length > 0 && <Part title={`Finish the setup, ${left.length} left`}><ul className="plain steps">{left.map((x) => <li key={x.label}><a href={x.href}>{x.label}</a><span className="soft">{x.how}</span></li>)}</ul></Part>}
         </div>
         <div className="sheet">
-          <Part title="Page reads"><p>{num(data.at(-1)!.n)} so far today, {num(data.at(-2)!.n)} in all of yesterday.</p><ReadsChart data={data} /></Part>
-          {read}
-          {left.length > 0 && <Part title={`Site setup, ${steps.length - left.length} of ${steps.length} done`}><ul className="plain steps">{left.map((x) => <li key={x.label}><a href={x.href}>{x.label}</a><span className="soft">{x.how}</span></li>)}</ul></Part>}
+          <Part title="On the site now" href="/" more="View site">
+            {lead ? <a className="onair" href={`/news/${lead.slug}`} lang="hi">{lead.cover_id ? <img src={`/media/${lead.cover_id}`} alt="" /> : null}<b>{lead.title}</b></a> : <p className="soft">No article is live yet.</p>}
+            <dl className="facts"><div><dt>Published today</dt><dd>{num(out)}</dd></div><div><dt>Page reads today</dt><dd>{num(data.at(-1)!.n)} <span className="soft">({num(data.at(-2)!.n)} yesterday)</span></dd></div>
+              <div><dt>Next to go out</dt><dd>{next ? <><a lang="hi" href={`/workspace/edit/${next.id}`}>{next.title || "(No headline)"}</a> <span className="soft">{brief(next.publish_at)}</span></> : "Nothing scheduled"}</dd></div>
+              <div><dt>Breaking news</dt><dd>{flash ? <><span lang="hi">{flash.text}</span> <span className="soft">until {brief(Number(s.breaking_until))}</span></> : "Not showing"}</dd></div></dl></Part>
+          {admin && <Part title="AI">
+            <ul className="plain runs">
+              <li><div><b>News agent</b> <span className={s.agent_enabled === "1" ? "on" : "off"}>{s.agent_enabled === "1" ? "On" : "Off"}</span><span className="soft">{s.agent_enabled === "1" ? `Looks for news every ${s.agent_interval_min} minutes.` : "Works only when you ask it to."} {run ? `Last time: ${brief(run.started_at)}, ${many(run.drafted, "draft")}.` : ""}</span></div><a href="/admin/agent" aria-label="Change the news agent">Change</a></li>
+              <li><div><b>Auto-publish</b> <span className={auto[0] === "Off" ? "off" : "on"}>{auto[0]}</span><span className="soft">{auto[1]}</span></div><a href="/admin/autopublish" aria-label="Change auto-publish">Change</a></li>
+              <li><div><b>AI model</b><span className="soft">{s.agent_model_write}</span></div><a href="/admin/agent#model" aria-label="Change the AI model">Change</a></li>
+            </ul></Part>}
         </div>
       </div>
+      <div className="halves"><section className="sheet"><Part title="Page reads, last 14 days" href={admin ? "/admin/analytics" : undefined} more="Analytics"><ReadsChart data={data} /></Part></section><section className="sheet">{read}</section></div>
+      <details className="sheet fold"><summary>Latest activity</summary>{log.length ? <ul className="plain lines">{log.map((r) => <li key={r.id}><p><b>{r.name ?? (r.action === "agent.draft" ? "News agent" : "The schedule")}</b> {DID[r.action] ?? r.action.replace(/^article\./, "").replace(/_/g, " ")} <span lang="hi">{r.title ? <a href={`/workspace/edit/${r.target.slice(8)}`}>{r.title}</a> : r.action === "article.delete" ? r.detail || "(No headline)" : r.target ? <span lang="en">an article that is now deleted</span> : null}</span></p><span className="soft">{brief(r.created_at)}</span></li>)}</ul> : <p className="soft">Nothing has happened yet.</p>}{admin && <p><a href="/admin/audit">Open the audit log</a></p>}</details>
     </Desk>);
 });
 
 /* ---------- home page and breaking news ---------- */
 const HOURS = [1, 2, 4, 8, 24];
-const Pic = ({ id }: { id: number | null }) => <span className="pic">{id ? <img src={`/media/${id}`} alt="" width="84" height="56" loading="lazy" /> : <span className="soft">No photo</span>}</span>;
 newsroom.get("/workspace/home", async (c) => {
   const s = await settings(), ids = await pinned(), on = await breaking(), q = (c.req.query("q") ?? "").trim();
   const recent = await listPublished("(?='' or instr(lower(a.title),lower(?))>0)", [q, q], 30), by = new Map((await listPublished("a.featured>0", [], 20)).map((a) => [a.id, a]));
@@ -130,7 +152,7 @@ newsroom.get("/workspace/home", async (c) => {
           <Pick label="Show for" name="hours" value={2} options={HOURS.map((h) => [h, h === 1 ? "1 hour" : `${h} hours`])} /></div>
         <div className="acts"><button>{on ? "Update line" : "Show breaking line"}</button>{on && <button className="quiet" name="do" value="off" formNoValidate>Take it down</button>}</div>
       </form>
-      <h2>Top stories</h2>
+      <h2 id="top">Top stories</h2>
       <p className="soft">Number 1 is the lead, 2 and 3 stand below it. Places after that open the list of latest stories. With no picks, the newest stories fill the page.</p>
       {places.length ? <ol className="plain places">{places.map((a, i) => <li key={a.id} className={i ? undefined : "lead"}><span className="place">{i + 1}</span><Pic id={a.cover_id} />
         <span className="what" lang="hi"><a href={`/workspace/edit/${a.id}`}>{a.title}</a><span className="soft block-line">{a.cat_name}, {brief(a.published_at)}</span></span>
@@ -167,6 +189,7 @@ newsroom.get("/workspace/planner", requireRole("writer"), async (c) => {
   const days = Array.from({ length: 7 }, (_, i) => dayKey(now() + i * 864e5));
   const jobs = await all("select j.*,p.name who,a.status from assignments j left join users p on p.id=j.assignee_id left join articles a on a.id=j.article_id where j.done=0 order by j.due_day='', j.due_day, j.id");
   const planned = await all("select id,title,publish_at,author_id from articles where status='scheduled' order by publish_at");
+  const from = dayStart(), out = await all("select id,title,published_at from articles where status='published' and is_sample=0 and published_at>=? order by published_at", from);
   const people = await all("select id,name from users where role<>'reader' and disabled=0 order by name");
   const done = await all("select j.id,j.title,p.name who,a.slug,a.status from assignments j left join users p on p.id=j.assignee_id left join articles a on a.id=j.article_id where j.done=1 order by j.id desc limit 10");
   return page(c, <Desk title="Planner" path="/workspace/planner" user={u} {...notes(c)}>
@@ -176,6 +199,7 @@ newsroom.get("/workspace/planner", requireRole("writer"), async (c) => {
           {go.map((a) => <p key={a.id}><span className="soft">{new Date(a.publish_at).toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", timeStyle: "short" })}, goes live</span>{editor || a.author_id === u.id ? <a lang="hi" href={`/workspace/edit/${a.id}`}>{a.title}</a> : <span lang="hi">{a.title}</span>}</p>)}
           {due.map((j) => <p key={`j${j.id}`}><span className="soft">Due{j.who ? `, ${j.who}` : ""}</span><a lang="hi" href={`#job-${j.id}`}>{j.title}</a></p>)}
         </section>; })}</div>
+      {editor && <section className="sheet today"><h2>Today, hour by hour</h2><DayLine out={out} next={planned.filter((a) => a.publish_at >= now() && a.publish_at < from + 864e5)} /></section>}
       <h2>Assignments</h2>
       {jobs.length ? <div className="scroll"><table><thead><tr><th>Story</th><th>Who</th><th>Due</th><th>State</th><th></th></tr></thead><tbody>{jobs.map((j) => {
         const own = j.assignee_id === u.id, late = j.due_day && j.due_day < days[0];
