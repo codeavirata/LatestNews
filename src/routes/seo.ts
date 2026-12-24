@@ -35,7 +35,7 @@ seo.get("/sitemap.xml", async (c) => {
   const rows = await all(`select a.slug,a.updated_at,a.cover_id ${LIVE} order by a.published_at desc limit 45000`);
   const authors = await all("select distinct u.slug from users u join articles a on a.author_id=u.id where a.status='published'");
   const series = await all("select distinct s.slug from series s join articles a on a.series_id=s.id where a.status='published'");
-  const pages = ["/", "/latest", "/trending", ...(await categories()).map((k) => `/${k.slug}`), ...series.map((s) => `/series/${s.slug}`), ...authors.map((s) => `/author/${s.slug}`), "/about", "/contact", "/editorial-policy", "/corrections", "/privacy", "/terms"];
+  const pages = ["/", "/latest", "/trending", ...(await categories()).map((k) => `/${k.slug}`), ...series.map((s) => `/series/${s.slug}`), ...authors.map((s) => `/author/${s.slug}`), "/about", "/contact", "/corrections", "/privacy", "/terms"];
   return xml(c, `<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">
 ${pages.map((p) => `<url><loc>${U}${p}</loc></url>`).join("\n")}
 ${rows.map((r) => `<url><loc>${U}/news/${r.slug}</loc><lastmod>${iso(r.updated_at)}</lastmod>${r.cover_id ? `<image:image><image:loc>${U}/media/${r.cover_id}</image:loc></image:image>` : ""}</url>`).join("\n")}
@@ -82,7 +82,7 @@ ${(await categories()).map((k) => `- [${k.name}](${U}/${k.slug}): ${k.blurb}`).j
 ${rows.map((r) => `- [${r.title}](${U}/news/${r.slug})${r.dek ? `: ${r.dek}` : ""}`).join("\n") || "- None yet"}
 
 ## About
-- [Editorial policy](${U}/editorial-policy)
+- [User policy and terms](${U}/terms)
 - [Corrections](${U}/corrections)
 - [About](${U}/about)
 - [RSS feed](${U}/rss.xml)

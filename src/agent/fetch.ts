@@ -3,7 +3,7 @@ import { isIP } from "node:net";
 import { config } from "../config.ts";
 
 export const BOT = "HindiNewsDeskBot";
-const UA = `${BOT}/1.0 (+${config.siteUrl}/editorial-policy)`;
+const UA = `${BOT}/1.0 (+${config.siteUrl}/terms)`;
 const MAX_BYTES = 3_000_000;
 
 function privateIp(ip: string): boolean {
