@@ -19,6 +19,7 @@ import { Area, Field, Pick, Submit, Trap } from "../views/form.tsx";
 import { Icon } from "../views/icons.tsx";
 import { Ad, Card, Cover, Heading, NewsletterForm, Page, Pager, Ranked, Raw, SaveButton, ShareButton, Time, Unit } from "../views/layout.tsx";
 import { page } from "../views/render.ts";
+import { About, ABOUT_TITLE } from "./about.tsx";
 import { Policy, POLICY_TITLE } from "./policy.tsx";
 import { breadcrumbs, itemList, newsArticle, organization, person, website } from "../views/schema.ts";
 
@@ -326,11 +327,7 @@ pub.get("/corrections", async (c) => {
 });
 
 const INFO: Record<string, { title: string; body: (s: Record<string, string>) => any }> = {
-  about: { title: "हमारे बारे में", body: (s) => <>
-    <p>{s.site_name} हिंदी की समाचार वेबसाइट है। हम देश, दुनिया, राजनीति, कारोबार, खेल, मनोरंजन, टेक, शिक्षा और सेहत की ख़बरें आसान भाषा में देते हैं।</p>
-    <h2>हम क्या करते हैं</h2><p>एक ही घटना पर कई जगह छपी जानकारी को मिलाकर देखते हैं और ज़रूरी तथ्य एक जगह, साफ़ हिंदी में रखते हैं। हमारे नियम <a href="/terms">नीति और शर्तें</a> पन्ने पर हैं।</p>
-    {s.publisher_name && <><h2>प्रकाशक</h2><p>{s.publisher_name}{s.publisher_address && <><br />{s.publisher_address}</>}</p></>}
-    <h2>संपर्क</h2><p>सुझाव, शिकायत या सुधार के लिए <a href="/contact">हमें लिखें</a>।</p></> },
+  about: { title: ABOUT_TITLE, body: (s) => <About s={s} /> },
   privacy: { title: "निजता नीति", body: (s) => <>
     <h2>हम क्या रखते हैं</h2>
     <p>खाता बनाने पर आपका नाम, ईमेल, देश, पेशा और पसंद के विषय। पासवर्ड सीधे नहीं, एन्क्रिप्टेड रूप में रहता है। न्यूज़लेटर के लिए आपका ईमेल। संपर्क फ़ॉर्म से भेजा गया संदेश।</p>
