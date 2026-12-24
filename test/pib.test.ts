@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { fetchFeed, readReleases } from "../src/agent/feeds.ts";
 import { hindiVersion, isPib, PIB_FEEDS, releaseNumber } from "../src/agent/pib.ts";
-import { all, migrate, one } from "../src/db.ts";
+import { all, migrate, one, run } from "../src/db.ts";
 
 /* A pretend Press Information Bureau. Release text is invented for the test. */
 const real = globalThis.fetch, asked: string[] = [];
@@ -16,7 +16,7 @@ const pages: Record<number, string> = {
 };
 const feed = (...n: number[]) => `<rss><channel>${n.map((x) => `<item><title>${/<h2>(.*?)<\/h2>/.exec(pages[x] ?? "<h2>Older still</h2>")![1]}</title><link>https://pib.gov.in/PressReleaseIframePage.aspx?PRID=${x}</link></item>`).join("")}</channel></rss>`;
 before(async () => {
-  await migrate();
+  await migrate(); assert.equal((await all("select 1 from feeds where official=1 and enabled=1")).length, 0); await run("update feeds set enabled=1");
   globalThis.fetch = (async (u: URL) => { asked.push(String(u)); const n = releaseNumber(String(u)); return new Response(String(u).endsWith("robots.txt") ? "" : n ? pages[n] : /Regid=3&/.test(String(u)) ? feed(96) : feed(95, 90, 80, 70, 60, 50)); }) as typeof fetch;
 });
 after(() => { globalThis.fetch = real; });

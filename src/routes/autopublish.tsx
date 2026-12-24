@@ -1,6 +1,6 @@
 import { Hono, type Context } from "hono";
 import { act, ALWAYS_HELD, decideAgain, emptyQueue, MAY_HOLD, paused, publishedToday, queuedCount, takeDown } from "../agent/auto.ts";
-import { all, audit, categories, setSetting, settings, type Row } from "../db.ts";
+import { all, audit, categories, one, setSetting, settings, type Row } from "../db.ts";
 import { requireRole } from "../lib/auth.ts";
 import { parseList } from "../lib/text.ts";
 import type { Env } from "../types.ts";
@@ -38,6 +38,7 @@ autopublish.get(HOME, async (c) => {
   const cats = await categories(), allowed = parseList(s.autopublish_categories), hold = parseList(s.autopublish_hold);
   const rows = await all("select a.id,a.title,a.slug,a.status,a.publish_at,d.state,d.reasons,d.publish_at planned,d.at from auto_decisions d join articles a on a.id=d.article_id order by d.at desc limit 60");
   const queue = rows.filter((r) => state(r).startsWith("Goes out")).sort((a, b) => a.publish_at - b.publish_at), rest = rows.filter((r) => !queue.includes(r));
+  const official = await one("select 1 from feeds where official=1 and enabled=1");
   const waiting = await queuedCount(), today = await publishedToday();
   const Do = ({ id, acts }: { id: number; acts: [string, string][] }) => <form className="inline" method="post" action={`${HOME}/article/${id}`}>{acts.map(([v, l]) => <button key={v} className={`quiet${v === "stop" || v === "unpublish" ? " danger" : ""}`} name="do" value={v}>{l}</button>)}</form>;
   const actsFor = (r: Row): [string, string][] => r.status === "published" ? [["unpublish", "Take down"]] : r.status === "review" ? [["publish", "Publish now"], r.state === "stopped" ? ["allow", "Let it try again"] : ["stop", "Keep back"]] : [];
@@ -46,6 +47,7 @@ autopublish.get(HOME, async (c) => {
         <h2>{!on ? "Off" : resting ? `Paused until ${when(Number(s.autopublish_paused_until))}` : trial ? "Trial run" : "On"}</h2>
         <p>{!on ? "Every AI draft waits for an editor." : resting ? "Nothing goes out by itself until then. Queued stories wait." : trial ? "Drafts are judged and listed below, but nothing is published." : "Drafts that pass every check below go out by themselves."} {on && `${count(today, "story", "stories")} published in the last 24 hours, ${num(waiting)} queued, limit ${s.autopublish_daily}.`}</p>
         {on && !allowed.length && <p className="warn">No section is allowed yet, so nothing can go out. Choose sections below and save.</p>}
+        {on && s.autopublish_source === "official" && !official && <p className="warn">Only stories with a government source may go out, but every government feed is paused. Resume the feeds under <a href="/admin/agent">News agent</a>, or also allow stories that enough outlets share.</p>}
         {on && s.agent_enabled !== "1" && <p className="warn">The news agent is not on a schedule, so new drafts come only when you press Run now. <a href="/admin/agent">Turn the schedule on</a></p>}
         <div className="acts">
           {!on && <><button name="do" value="on">Turn on</button><button className="quiet" name="do" value="trial">Start a trial run</button></>}

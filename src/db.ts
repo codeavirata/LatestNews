@@ -231,7 +231,8 @@ export async function migrate() {
     await setSetting("feeds_seeded", "1");
   }
   if (!(await one("select 1 from settings where key='official_seeded'"))) {
-    for (const [outlet, url] of PIB_FEEDS) await run("insert or ignore into feeds(outlet,url,official) values(?,?,1)", outlet, url);
+    // Paused at first: the bureau's firewall refuses the agent's name. An admin can resume each one.
+    for (const [outlet, url] of PIB_FEEDS) await run("insert or ignore into feeds(outlet,url,official,enabled) values(?,?,1,0)", outlet, url);
     // The owner asked for every source to be read in full. robots.txt and paid pages are still respected, and each outlet has a switch.
     await run("update feeds set read_pages=1");
     await setSetting("official_seeded", "1");
