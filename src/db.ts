@@ -235,6 +235,8 @@ export async function migrate() {
     for (const [outlet, url] of PIB_FEEDS) await run("insert or ignore into feeds(outlet,url,official,enabled) values(?,?,1,0)", outlet, url);
     // The owner asked for every source to be read in full. robots.txt and paid pages are still respected, and each outlet has a switch.
     await run("update feeds set read_pages=1");
+    // Auto-publish has new rules, so it starts off and the owner switches it on.
+    await setSetting("autopublish", "0");
     await setSetting("official_seeded", "1");
   }
 }
