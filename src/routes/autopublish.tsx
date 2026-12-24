@@ -75,7 +75,7 @@ autopublish.get(HOME, async (c) => {
           <fieldset><legend>Subjects that wait for an editor</legend><div className="checks">{MAY_HOLD.map(([k, l]) => <label key={k} className="toggle"><input type="checkbox" name="autopublish_hold" value={k} defaultChecked={hold.includes(k)} /><span>{l}</span></label>)}</div>
             <p className="soft">These always wait: {ALWAYS_HELD.join(", ").replace(/_/g, " ")}.</p></fieldset>
           <Area label="Words that hold a story back" name="autopublish_block_words" value={s.autopublish_block_words} rows={3} description="One on each line, or with commas between them." />
-          <Toggle label="Hold stories without a photo of their own" name="autopublish_photo" on={s.autopublish_photo === "1"} hint="When off, they go out with a section photo." />
+          <Toggle label="Hold stories without a photo of their own" name="autopublish_photo" on={s.autopublish_photo === "1"} hint="When off, they may go out without a photo." />
           <Toggle label="Hold stories that use details from only one outlet" name="autopublish_hold_single" on={s.autopublish_hold_single === "1"} />
         </details>
         <p className="soft">A story always waits for you when the fact check finds a problem, reports disagree, a number is in no report, the wording is too close to a source, or someone has it open.</p>

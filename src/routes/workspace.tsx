@@ -5,7 +5,7 @@ import { all, audit, categories, now, one, run, settings, type Row } from "../db
 import type { Env } from "../types.ts";
 import { atLeast, limited, requireRole } from "../lib/auth.ts";
 import { hasAi, usesClaude } from "../agent/ai.ts";
-import { agentRunning, later, redraft } from "../agent/run.ts";
+import { later, redraft } from "../agent/run.ts";
 import { DONE, rewording, startReword } from "../agent/reword.ts";
 import { assist, canAssist } from "../agent/assist.ts";
 import { blockers, createArticle, fullArticle, listPublished, publish, removeArticle, runChecks, saveArticle, search, snapshot, unpublish, wouldBlock, type ArticleInput } from "../lib/content.ts";
@@ -304,9 +304,8 @@ workspace.put("/workspace/api/:id", async (c) => {
 });
 workspace.post("/workspace/edit/:id/rewrite", requireRole("editor"), async (c) => {
   const id = Number(c.req.param("id")), here = `/workspace/edit/${id}`;
-  if (agentRunning()) return go(c, "/admin/agent", "", "Wait until the current run ends.");
   const u = c.get("user")!;
-  later(() => redraft(id, u.id), (why) => run("update articles set review_note=? where id=?", `Not written again: ${why}`, id));
+  later(`rewrite:${id}`, () => redraft(id, u.id), (why) => run("update articles set review_note=? where id=?", `Not written again: ${why}`, id));
   return go(c, here, "The AI is writing this story again. In a few minutes the new draft is under Review. If it does not work out, the reason appears here.");
 });
 workspace.post("/workspace/api/:id/:act", async (c) => {
@@ -401,7 +400,9 @@ workspace.get("/workspace/find.json", async (c) => {
 });
 
 /* ---------- media ---------- */
-workspace.get("/workspace/media.json", async (c) => c.json(await all("select id,alt,credit,width,height from media order by id desc limit 60")));
+workspace.get("/workspace/media.json", async (c) =>
+  // A photo belongs to one article, so those of other articles are not offered.
+  c.json(await all(`select id,alt,credit,width,height from media m where not exists(select 1 from articles a where a.id<>? and (a.cover_id=m.id or instr(a.body,'/media/'||m.id||'"')>0)) order by id desc limit 60`, Number(c.req.query("for")) || 0)));
 workspace.post("/workspace/media", async (c) => {
   const u = c.get("user")!, b = await c.req.parseBody(), f = b.file;
   if (!(f instanceof File) || f.size > 4e6) return c.json({ error: "Choose an image under 4 MB." }, 400);

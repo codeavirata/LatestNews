@@ -19,6 +19,12 @@ test("every reader page opens", async () => {
   for (const p of ["/", "/latest", "/trending", "/desh", "/khel", "/series", "/author/desk", "/news/monsoon", "/tag/मौसम", "/search?q=मानसून", "/bookmarks", "/login", "/signup", "/forgot", "/about", "/contact", "/corrections", "/privacy", "/terms", "/rss.xml", "/rss/desh.xml", "/sitemap.xml", "/news-sitemap.xml", "/robots.txt", "/llms.txt"]) assert.equal((await app.request(p)).status, 200, p);
   for (const p of ["/nahin", "/news/x", "/ads.txt", "/series/x", "/author/x", "/latest?page=9"]) assert.equal((await app.request(p)).status, 404, p);
 });
+test("the key numbers stand just before what happens next, and nothing is lost or shown twice", async () => {
+  const show = async (slug: string, end: string) => { await createArticle({ title: slug, dek: "सार", slug, body: body.repeat(8) + end, key_points: ["85 करोड़ ख़र्च"], category: "desh" }, { status: "published", published_at: Date.now() - 9000 }); return (await app.request(`/news/${slug}`)).text(); };
+  const h = await show("with-next", "<h2>आगे क्या होगा</h2><p>काम जून में शुरू होगा।</p>"), at = (t: string) => { assert.equal(h.split(t).length, 2, t); return h.indexOf(t); };
+  assert.ok(at("मुख्य आँकड़े और तारीख़ें") < at("<h2>आगे क्या होगा</h2>")); assert.ok(h.lastIndexOf("परीक्षण के लिए") < at("मुख्य आँकड़े और तारीख़ें")); at("काम जून में शुरू होगा।");
+  const o = await show("without-next", ""); assert.ok(o.indexOf("मुख्य बातें") < o.indexOf("यह परीक्षण के लिए लिखा गया वाक्य है। यह"));
+});
 test("search finds variant spellings and ignores odd input", async () => {
   assert.match(await (await app.request("/search?q=मानसू")).text(), /\/news\/monsoon/);
   for (const q of ['"', "* OR", "title:", "-- ;"]) assert.equal((await app.request(`/search?q=${encodeURIComponent(q)}`)).status, 200);

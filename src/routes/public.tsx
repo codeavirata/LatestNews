@@ -1,3 +1,4 @@
+import { NEXT } from "../agent/brief.ts";
 import { Fragment } from "react";
 import { Hono, type Context } from "hono";
 import { Badge } from "@astryxdesign/core/Badge";
@@ -10,14 +11,14 @@ import { Token } from "@astryxdesign/core/Token";
 import { all, categories, now, one, run, settings, type Row } from "../db.ts";
 import { config } from "../config.ts";
 import type { Env } from "../types.ts";
-import { countPublished, fullArticle, listPublished, pinned, search, trending } from "../lib/content.ts";
+import { countPublished, fullArticle, general, listPublished, pinned, search, trending } from "../lib/content.ts";
 import { clientIp, limited, token, validEmail } from "../lib/auth.ts";
 import { emailReady, mailLayout, sendMail } from "../lib/email.ts";
-import { dress, STOCK } from "../lib/stock.ts";
+import { STOCK } from "../lib/stock.ts";
 import { clip, dateTimeHi, dayKey, parseList, plain, readMinutes, words } from "../lib/text.ts";
 import { Area, Field, Pick, Submit, Trap } from "../views/form.tsx";
 import { Icon } from "../views/icons.tsx";
-import { Ad, Card, Clock, Cover, Heading, NewsletterForm, Page, Pager, Ranked, Raw, SaveButton, ShareButton, Time, Unit } from "../views/layout.tsx";
+import { Ad, Caption, Card, Clock, Cover, Heading, NewsletterForm, Page, Pager, Ranked, Raw, SaveButton, ShareButton, Time, Unit } from "../views/layout.tsx";
 import { page } from "../views/render.ts";
 import { About, ABOUT_TITLE } from "./about.tsx";
 import { Policy, POLICY_TITLE } from "./policy.tsx";
@@ -44,17 +45,14 @@ pub.get("/", async (c) => {
     const items = (await listPublished("a.category=?", [cat.slug], 11)).filter((a) => !used.has(a.id)).slice(0, 4);
     if (items.length) found.push({ cat, items });
   }
-  // Every photo on the page is chosen together, large ones first, so no section photo repeats.
-  const shown = [...(lead ? [lead] : []), ...found.map((b) => b.items[0]), ...beside, ...found.flatMap((b) => b.items.slice(1))];
-  const photo = new Map((await dress(shown)).map((a) => [a.id, a]));
   const hot = recent.length > 5 ? await trending(5) : [];
   const facts = lead ? parseList((await one("select key_points from articles where id=?", lead.id))?.key_points).slice(0, 3) : [];
   const bare = cats.filter((x) => !found.some((b) => b.cat.slug === x.slug) && ![lead, ...beside].some((a) => a?.category === x.slug));
   const s = await settings(), name = s.site_name;
   const panels = (list: typeof found) => list.length > 0 && <div className="panels">{list.map(({ cat, items }) => (
     <Unit key={cat.slug} title={cat.name} href={`/${cat.slug}`}>
-      <Card a={photo.get(items[0].id)!} size="top" cat={false} />
-      {items.length > 1 && <div className="thumbs">{items.slice(1).map((a) => <Card key={a.id} a={photo.get(a.id)!} size="thumb" />)}</div>}
+      <Card a={items[0]} size="top" cat={false} />
+      {items.length > 1 && <div className="thumbs">{items.slice(1).map((a) => <Card key={a.id} a={a} size="thumb" />)}</div>}
     </Unit>
   ))}</div>;
   return page(c, <Page title={name} path="/" user={user} rail={false} ads={!!lead} jsonLd={[await website(), await organization(), itemList(recent)]}>
@@ -63,8 +61,8 @@ pub.get("/", async (c) => {
       {lead ? <>
         <div className="front">
           <section className={beside.length ? "box opener" : "box opener alone"} aria-label="बड़ी ख़बरें">
-            <Lead a={photo.get(lead.id)!} facts={facts} />
-            {beside.length > 0 && <div className="thumbs">{beside.map((a) => <Card key={a.id} a={photo.get(a.id)!} size="thumb" />)}</div>}
+            <Lead a={lead} facts={facts} />
+            {beside.length > 0 && <div className="thumbs">{beside.map((a) => <Card key={a.id} a={a} size="thumb" />)}</div>}
           </section>
           {latest.length > 2 ? <Unit title="ताज़ा ख़बरें" href="/latest"><Timed items={latest} /></Unit>
             : <Unit title="विषय चुनें"><ul className="index">{cats.map((x) => <li key={x.slug}><a href={`/${x.slug}`}><b>{x.name}</b><span>{x.blurb}</span></a></li>)}</ul></Unit>}
@@ -81,9 +79,9 @@ pub.get("/", async (c) => {
 
 /** The main story, with its key facts on the front page itself. */
 const Lead = ({ a, facts }: { a: Row; facts: string[] }) => (
-  <article className={a.cover_id || a.stock ? "lead" : "lead plain"}>
+  <article className={a.cover_id ? "lead" : "lead plain"}>
     <H level={2} textWrap="pretty"><a href={`/news/${a.slug}`}>{a.title}</a></H>
-    {(a.cover_id || a.stock) && <a className="pic" href={`/news/${a.slug}`} tabIndex={-1} aria-hidden="true"><Cover a={a} eager /></a>}
+    {a.cover_id && <a className="pic" href={`/news/${a.slug}`} tabIndex={-1} aria-hidden="true"><Cover a={a} eager /></a>}
     <div className="words">
       {a.dek && <p className="dek">{a.dek}</p>}
       {facts.length > 0 && <ul className="facts">{facts.map((x) => <li key={x}>{x}</li>)}</ul>}
@@ -103,12 +101,11 @@ const Opening = ({ cats, s }: { cats: Row[]; s: Record<string, string> }) => <>
   <Unit title="सभी विषय"><Topics cats={cats} /></Unit>
 </>;
 const Topics = async ({ cats }: { cats: Row[] }) => {
-  const photos = (await settings()).stock_photos === "1";
-  return <ul className="topics">{cats.map((c) => <li key={c.slug}><a href={`/${c.slug}`}>{photos && STOCK[c.slug]?.[0] && <span className="cover"><img src={`/stock/${STOCK[c.slug][0].file}`} alt="" width="1024" height="576" loading="lazy" /></span>}<b>{c.name}</b><span>{c.blurb}</span></a></li>)}</ul>;
+  return <ul className="topics">{cats.map((c) => <li key={c.slug}><a href={`/${c.slug}`}>{STOCK[c.slug]?.[0] && <span className="cover"><img src={`/stock/${STOCK[c.slug][0].file}`} alt="" width="1024" height="576" loading="lazy" /></span>}<b>{c.name}</b><span>{c.blurb}</span></a></li>)}</ul>;
 };
 /** For a list with nothing in it yet: says so, then offers the newest stories or the other sections. */
 const Nothing = async ({ title, text, except }: { title: string; text?: string; except?: string }) => {
-  const other = await dress(await listPublished("1=1", [], 6)), cats = (await categories()).filter((x) => x.slug !== except);
+  const other = await listPublished("1=1", [], 6), cats = (await categories()).filter((x) => x.slug !== except);
   return <><div className="nothing"><H level={2}>{title}</H>{text && <p>{text}</p>}</div>
     {other.length ? <><Heading href="/latest">अभी पढ़ें</Heading><div className="list">{other.map((a) => <Card key={a.id} a={a} />)}</div></> : <><Heading>{except ? "बाक़ी विषय" : "सभी विषय"}</Heading><Topics cats={cats} /></>}</>;
 };
@@ -123,7 +120,6 @@ async function listing(c: any, o: { base: string; title: string; intro?: string;
   if (at > 1 && !items.length) return c.notFound();
   const more = items.length > PER;
   const shown = items.slice(0, PER);
-  if (shown.length) shown.splice(0, shown.length, ...(await dress(shown)));
   return page(c, <Page title={at > 1 ? `${o.title}, पन्ना ${at}` : o.title} description={o.intro} path={paged(o.base, at)} user={c.get("user")} section={o.section} ads={shown.length > 3} noindex={!shown.length}
       prev={at > 1 ? paged(o.base, at - 1) : undefined} next={more ? paged(o.base, at + 1) : undefined}
       jsonLd={[breadcrumbs([[o.title, o.base]]), itemList(shown), ...(o.jsonLd ?? [])]}>
@@ -138,7 +134,7 @@ async function listing(c: any, o: { base: string; title: string; intro?: string;
 
 pub.get("/latest", (c) => listing(c, { base: "/latest", title: "ताज़ा ख़बरें", intro: "सबसे नई ख़बरें, समय के क्रम में।" }));
 pub.get("/trending", async (c) => {
-  const items = await dress(await trending(20));
+  const items = await trending(20);
   return page(c, <Page title="ट्रेंडिंग ख़बरें" description="पिछले तीन दिनों में सबसे ज़्यादा पढ़ी गई ख़बरें।" path="/trending" user={c.get("user")} rail={false} ads={items.length > 3} jsonLd={[breadcrumbs([["ट्रेंडिंग", "/trending"]]), itemList(items)]}>
       <Unit title="ट्रेंडिंग" h1>
       <div className="intro"><p>पिछले तीन दिनों में सबसे ज़्यादा पढ़ी गई ख़बरें।</p></div>
@@ -175,7 +171,7 @@ pub.get("/author/:slug", async (c) => {
 
 pub.get("/search", async (c) => {
   const q = (c.req.query("q") ?? "").trim().slice(0, 100), at = pageNo(c);
-  const items = q ? await dress(await search(q, PER + 1, (at - 1) * PER)) : [];
+  const items = q ? await search(q, PER + 1, (at - 1) * PER) : [];
   return page(c, <Page title={q ? `खोज: ${q}` : "खोजें"} path="/search" user={c.get("user")} noindex>
       <div className="sheet"><Heading h1>खोजें</Heading><form className="searchbar" action="/search" role="search"><input type="search" name="q" defaultValue={q} aria-label="क्या खोजना है" placeholder="जैसे: मानसून, यूपीआई, संसद" autoFocus={!q} /><Submit label="खोजें" /></form></div>
       {q && (items.length ? <div className="box"><List items={items.slice(0, PER)} user={c.get("user")} /></div> : <EmptyState headingLevel={2} title={`“${q}” के लिए कुछ नहीं मिला`} description="कम शब्द लिखें या दूसरी वर्तनी आज़माएं।" />)}
@@ -203,15 +199,17 @@ export async function articlePage(c: Context<Env>, a: Row, preview = false) {
   const latest = await listPublished(`a.id not in (${shown.map(() => "?").join(",")})`, shown, 6);
   const outlets = s.show_sources === "1" && a.cluster_id ? await all("select outlet, min(url) url from items where cluster_id=? group by outlet", a.cluster_id) : [];
   const url = `${config.siteUrl}/news/${a.slug}`;
-  const drawn = (await dress([a]))[0], also = await dress(related);
   const updated = a.updated_at - a.published_at > 5 * 60e3;
   // The ad sits after the fourth paragraph of longer articles only, never inside a list or quote.
   const open = (at: number) => { const t = a.body.slice(0, at), n = (r: RegExp) => (t.match(r) ?? []).length; return n(/<(ul|ol|blockquote|table)\b/g) > n(/<\/(ul|ol|blockquote|table)>/g); };
   const ps = [...a.body.matchAll(/<\/p>(?=<(p|h2))/g)].filter((m) => !open(m.index!));
   const cut = words(plain(a.body)).length > 220 && ps.length > 5 ? ps[3].index! + 4 : a.body.length;
   const ads = !a.no_ads && !preview;
+  // A story with a "what happens next" ending shows its key numbers just before it. Others show theirs at the top.
+  const next = points.length ? a.body.lastIndexOf(`<h2>${NEXT}</h2>`) : -1, end = next > 0 ? next : a.body.length, half = Math.min(cut, end);
+  const box = points.length > 0 && <section className="points"><H level={2}>{next > 0 ? "मुख्य आँकड़े और तारीख़ें" : "मुख्य बातें"}</H><ul className="facts">{points.map((p) => <li key={p}>{p}</li>)}</ul></section>;
   return page(c, <Page title={a.title} description={a.seo_description || a.dek || clip(plain(a.body), 155)} path={`/news/${a.slug}`} user={user} type="article" article={a} section={a.category} ads={ads} noindex={preview}
-      image={a.cover_id ? `/media/${a.cover_id}` : undefined} jsonLd={[await newsArticle(a), breadcrumbs([[a.cat_name, `/${a.category}`], [a.title, `/news/${a.slug}`]])]}
+      image={a.cover_id && !general(a) ? `/media/${a.cover_id}` : undefined} jsonLd={[await newsArticle(a), breadcrumbs([[a.cat_name, `/${a.category}`], [a.title, `/news/${a.slug}`]])]}
       rail={latest.length > 0 && <Unit title="ताज़ा ख़बरें" href="/latest">{latest.map((x) => <Card key={x.id} a={x} size="text" />)}</Unit>}>
       <article className="box story">
         <header>
@@ -234,14 +232,14 @@ export async function articlePage(c: Context<Env>, a: Row, preview = false) {
           </div>
         </div>
         <div className="read">
-        {a.cover_id ? <figure><Cover a={a} eager />{(a.cover_credit || a.cover_alt) && <figcaption>{a.cover_alt}{a.cover_credit && (a.cover_source ? <> (<a href={a.cover_source} rel="noopener nofollow">{a.cover_credit}</a>)</> : ` (${a.cover_credit})`)}</figcaption>}</figure>
-          : drawn.stock ? <figure><Cover a={drawn} eager /><figcaption>प्रतीकात्मक तस्वीर। {drawn.stock.author}, <a href={drawn.stock.license_url} rel="license noopener">{drawn.stock.license}</a></figcaption></figure> : null}
+        {a.cover_id ? <figure><Cover a={a} eager /><Caption a={a} /></figure> : null}
           {a.is_sample ? <Banner status="info" title="यह साइट दिखाने के लिए रखा गया नमूना लेख है।" /> : null}
           {s.show_ai_label === "1" && a.origin === "ai" && <Banner status="info" title="यह ख़बर AI की मदद से तैयार की गई है।" />}
-          {points.length > 0 && <section className="points"><H level={2}>मुख्य बातें</H><ul className="facts">{points.map((p) => <li key={p}>{p}</li>)}</ul></section>}
-          <Raw className="body" html={a.body.slice(0, cut)} />
-          {ads && cut < a.body.length && <Ad slot="article" user={user} />}
-          {cut < a.body.length && <Raw className="body" html={a.body.slice(cut)} />}
+          {next <= 0 && box}
+          <Raw className="body" html={a.body.slice(0, half)} />
+          {ads && half < end && <Ad slot="article" user={user} />}
+          {half < end && <Raw className="body" html={a.body.slice(half, end)} />}
+          {next > 0 && <>{box}<Raw className="body" html={a.body.slice(end)} /></>}
           {corrections.length > 0 && <section className="note" id="corrections"><H level={2}>भूल सुधार</H>{corrections.map((x, i) => <p key={i}>{dateTimeHi(x.created_at)}: {x.note}</p>)}</section>}
           {outlets.length > 0 && <p className="small">इन संस्थानों की रिपोर्टों के तथ्यों पर आधारित: {outlets.map((o, i) => <Fragment key={o.outlet}>{i > 0 && ", "}<a href={o.url} rel="noopener nofollow">{o.outlet}</a></Fragment>)}</p>}
           {tags.length > 0 && <div className="tags">{tags.map((t) => <Token key={t} size="lg" label={t} href={`/tag/${encodeURIComponent(t)}`} />)}</div>}
@@ -250,7 +248,7 @@ export async function articlePage(c: Context<Env>, a: Row, preview = false) {
         </div>
       </article>
       {ads && <Ad slot="end" user={user} />}
-      {related.length > 0 && <Unit title="यह भी पढ़ें"><div className="pair">{also.map((x) => <Card key={x.id} a={x} size="thumb" />)}</div></Unit>}
+      {related.length > 0 && <Unit title="यह भी पढ़ें"><div className="pair">{related.map((x) => <Card key={x.id} a={x} size="thumb" />)}</div></Unit>}
     </Page>,
   );
 }
@@ -270,7 +268,7 @@ pub.post("/api/view", async (c) => {
 });
 pub.get("/api/cards", async (c) => {
   const ids = (c.req.query("ids") ?? "").split(",").map(Number).filter((n) => n > 0).slice(0, 100);
-  const items = ids.length ? await dress(await listPublished(`a.id in (${ids.map(() => "?").join(",")})`, ids, 100)) : [];
+  const items = ids.length ? await listPublished(`a.id in (${ids.map(() => "?").join(",")})`, ids, 100) : [];
   return page(c, <div className="list">{items.map((a) => <Card key={a.id} a={a} />)}</div>);
 });
 const save = (uid: number, id: number) => run("insert or ignore into bookmarks(user_id,article_id,created_at) select ?,id,? from articles where id=? and status='published'", uid, now(), id);
@@ -288,7 +286,7 @@ pub.post("/api/bookmarks/import", async (c) => {
 });
 pub.get("/bookmarks", async (c) => {
   const u = c.get("user");
-  const items = u ? await dress(await listPublished("a.id in (select article_id from bookmarks where user_id=?)", [u.id], 200)) : [];
+  const items = u ? await listPublished("a.id in (select article_id from bookmarks where user_id=?)", [u.id], 200) : [];
   return page(c, <Page title="सहेजी ख़बरें" path="/bookmarks" user={u} noindex>
       <Unit title="सहेजी ख़बरें" h1>
       {!u && <div className="intro"><p>ये ख़बरें इसी ब्राउज़र में सहेजी हैं। हर डिवाइस पर पाने के लिए <a href="/login?next=/bookmarks"><u>लॉग इन करें</u></a>।</p></div>}
@@ -387,8 +385,8 @@ pub.get("/editorial-policy", (c) => c.redirect("/terms", 302));
 
 pub.get("/photos", async (c) => {
   const cats = await categories();
-  return page(c, <Page title="तस्वीरों का श्रेय" description="प्रतीकात्मक तस्वीरें किसने खींचीं और किस लाइसेंस पर छपी हैं।" path="/photos" user={c.get("user")} noindex>
-      <div className="sheet"><Heading h1>तस्वीरों का श्रेय</Heading><div className="prose"><p>जिस ख़बर की अपनी तस्वीर नहीं होती, उसमें विषय की प्रतीकात्मक तस्वीर लगती है। ये तस्वीरें इन फ़ोटोग्राफ़रों की हैं। छापते समय किनारे काटे गए हैं।</p>
+  return page(c, <Page title="तस्वीरों का श्रेय" description="साइट की तस्वीरें किसने खींचीं और किस लाइसेंस पर छपी हैं।" path="/photos" user={c.get("user")} noindex>
+      <div className="sheet"><Heading h1>तस्वीरों का श्रेय</Heading><div className="prose"><p>ख़बरों की तस्वीरों का श्रेय हर ख़बर में तस्वीर के नीचे दिया है। नीचे की तस्वीरें विषयों की सूची में लगती हैं और इन फ़ोटोग्राफ़रों की हैं। छापते समय किनारे काटे गए हैं।</p>
         <ul className="credits">{cats.flatMap((k) => (STOCK[k.slug] ?? []).map((x) => <li key={x.file}><img src={`/stock/${x.file}`} alt={x.alt} width="1024" height="576" loading="lazy" /><span>{x.alt}<br /><a href={x.source} rel="noopener">{x.author}</a>, <a href={x.license_url} rel="license noopener">{x.license}</a></span></li>))}</ul></div></div>
     </Page>,
   );

@@ -14,7 +14,7 @@ import { addSamples } from "../lib/samples.ts";
 import { fetchFeed } from "../agent/feeds.ts";
 import { isPib } from "../agent/pib.ts";
 import { EDITOR_BRIEF } from "../agent/brief.ts";
-import { agentRunning, draftCluster, later, SOURCES, startAgent, windowOf } from "../agent/run.ts";
+import { agentNow, agentRunning, draftCluster, later, SOURCES, startAgent, stopAgent, windowOf } from "../agent/run.ts";
 import { Desk, Field, Toggle, when } from "../views/admin-layout.tsx";
 import { ReadsChart, readsPerDay } from "../views/chart.tsx";
 import { Area, Pick } from "../views/form.tsx";
@@ -94,7 +94,7 @@ const AGENT_FIELDS: [string, string, number, number, string?][] = [
   ["agent_interval_min", "Minutes between runs", 15, 1440], ["agent_min_outlets", "Outlets needed when there is no government source", 2, 10, "Never below 2, so no draft rests on one outlet."],
   ["agent_drafts_per_run", "Most drafts in one run", 1, 20], ["agent_window_hours", "Use reports from the last hours", 6, 72, "Never longer than reports are kept."], ["agent_keep_hours", "Delete collected reports after hours", 6, 72, "Checked every five minutes. Articles and drafts stay, with the names and links of their sources."],
   ["agent_daily_calls", "Gemini writing calls a day", 1, 5000, "A story uses one, or two when the first version is too short. Set this to the writing model's daily limit in Google AI Studio."],
-  ["agent_daily_calls_facts", "Gemini reading and checking calls a day", 1, 20000, "A story uses about three: reading, fact check and photo choice."], ["agent_words", "Words to aim for in a story", 300, 1800, "A story stays shorter when the sources say less."], ["agent_min_words", "Leave a story shorter than this many words", 0, 800, "It then never becomes a draft."],
+  ["agent_daily_calls_facts", "Gemini reading and checking calls a day", 1, 20000, "A story uses about three: reading, fact check and photo choice."], ["agent_words", "Words to aim for in a story", 300, 1800, "650 asks for 500 to 750 words. A story stays shorter when the sources say less."], ["agent_min_words", "Leave a story shorter than this many words", 0, 800, "It then never becomes a draft."],
   ["similarity_run_words", "Block when this many words in a row match a source", 6, 15], ["similarity_overlap_pct", "Block when this % of phrases match one source", 5, 25],
 ];
 admin.get("/admin/agent", async (c) => {
@@ -106,8 +106,9 @@ admin.get("/admin/agent", async (c) => {
   const table = (list: Row[]) => <div className="scroll"><table><thead><tr><th>Outlet and feed</th><th>Last read</th><th className="n">Stories kept</th><th></th></tr></thead><tbody>{list.map((f) => <tr key={f.id}>
         <td><b lang="hi">{f.outlet}</b>{f.official ? <span className="chip">Government</span> : null}<br /><span className="soft url">{f.url}</span>{f.last_error && <span className="bad">{f.last_error}</span>}</td><td data-l="Last read">{when(f.last_ok_at)}</td><td className="n" data-l="Stories kept">{f.items}</td>
         <td><form className="inline" method="post" action={`/admin/agent/feed/${f.id}`}><button className="quiet" name="do" value="test">Read now</button><button className="quiet" name="do" value="toggle">{f.enabled ? "Pause" : "Resume"}</button>{!f.official && <button className="quiet" name="do" value="pages">{f.read_pages ? "Feed only" : "Read full pages"}</button>}<button className="quiet" name="do" value="official">{f.official ? "Not government" : "Mark as government"}</button><button className="quiet danger" name="do" value="delete">Remove</button></form></td></tr>)}</tbody></table></div>;
-  const used = [s.agent_model_facts, s.agent_model_write], claude = usesClaude(s), ai = inUse(s), chosen = CHOICES.find((x) => x.id === s.agent_ai) ?? ai;
-  return page(c, <Desk title="News agent" path="/admin/agent" user={me(c)} {...notes(c)} actions={<form method="post" action="/admin/agent/run"><button disabled={agentRunning()}>{agentRunning() ? "Running" : "Run now"}</button></form>}>
+  const doing = agentNow(), used = [s.agent_model_facts, s.agent_model_write], claude = usesClaude(s), ai = inUse(s), chosen = CHOICES.find((x) => x.id === s.agent_ai) ?? ai;
+  return page(c, <Desk title="News agent" path="/admin/agent" user={me(c)} {...notes(c)} actions={<form method="post" action={doing ? "/admin/agent/stop" : "/admin/agent/run"}><button className={doing ? "danger" : undefined}>{doing ? "Stop the run" : "Run now"}</button></form>}>
+      {doing && <div className="card" role="status"><h2>The agent is working</h2><p lang="hi">{doing.doing}</p><p className="soft">Started {Math.max(1, Math.round((now() - doing.since) / 60e3))} min ago{doing.left ? `, ${doing.left} more ${doing.left === 1 ? "story" : "stories"} after this one` : ""}. A story takes 2 to 4 minutes. You can ask for a story of your own meanwhile: it is written next. <a href="/admin/agent">Reload to see where it is</a></p></div>}
       <form className="card" id="model" method="post" action="/admin/agent/ai">
         <h2>AI model</h2>
         <p>{!hasAi() ? "No AI has a key yet. Stories are collected and grouped, but nothing can be written." : chosen !== ai ? `You chose ${chosen.name}. It has no key yet, so ${ai.name} does the work until you add one.` : `${ai.name} reads the reports and writes the articles.`}</p>
@@ -138,16 +139,21 @@ admin.get("/admin/agent", async (c) => {
         <Toggle label="Use details that only one outlet reported" name="agent_use_single" on={s.agent_use_single === "1"} hint="They make stories fuller. The article says that a media report claims them." />
         <Toggle label="Use photos from government releases" name="photo_release" on={s.photo_release === "1"} hint="The Press Information Bureau allows this when the source is named, so each photo carries a credit and a link." />
         <Toggle label="Use government file photos from Wikimedia Commons" name="photo_commons" on={s.photo_commons === "1"} hint="Only photos under the Government Open Data License of India, labelled as file photos. Never used for crime, court or death stories." />
+        <Toggle label="Use a general photo of the same subject when there is no other" name="photo_subject" on={s.photo_subject === "1"} hint="A bus for a story about a bus accident. Free photos from Google's Open Images and Wikimedia Commons, marked for readers as representative (प्रतीकात्मक तस्वीर). Published stories without a photo get one too. No photo is used on two articles, and a story stays without one if nothing fits." />
         <div className="cols">{AGENT_FIELDS.map(([k, l, min, max, hint]) => <Field label={l} name={k} type="number" min={min} max={max} value={saved[k]} hint={hint} required />)}
           <Field label="Gemini model that finds facts" name="agent_model_facts" value={saved.agent_model_facts} required /><Field label="Gemini model that writes" name="agent_model_write" value={saved.agent_model_write} required /></div>
         <div className="acts"><button>Save agent settings</button></div>
       </form>
       <h2 id="runs">Recent runs</h2>
-      {runs.length ? runs.map((r) => <details><summary>{when(r.started_at)}: {r.finished_at ? `${r.fetched} feeds read, ${r.new_items} new reports, ${r.drafted} drafts${r.published ? `, ${r.published} published` : ""}` : "running or interrupted"}</summary><pre lang="hi">{r.log || "No problems."}</pre></details>) : <p>The agent has not run yet.</p>}
+      {runs.length ? runs.map((r) => <details><summary>{when(r.started_at)}: {r.finished_at ? `${r.fetched} feeds read, ${r.new_items} new reports, ${r.drafted} drafts${r.published ? `, ${r.published} published` : ""}` : r.id === doing?.id ? "running now" : "cut off"}</summary><pre lang="hi">{r.log || "No problems."}</pre></details>) : <p>The agent has not run yet.</p>}
     </Desk>,
   );
 });
 admin.post("/admin/agent/run", async (c) => { if (agentRunning()) return go(c, "/admin/agent", "", "The agent is already running."); await startAgent("manual"); await audit(me(c).id, "agent.run"); return go(c, "/admin/agent", "The agent has started. Reload in a minute to see the result."); });
+admin.post("/admin/agent/stop", async (c) => {
+  if (!(await stopAgent())) return go(c, "/admin/agent", "The run had already ended.");
+  await audit(me(c).id, "agent.stop"); return go(c, "/admin/agent", "The run is stopped. If a story was being written, it still arrives in Review as a draft.");
+});
 admin.post("/admin/agent/ai", async (c) => {
   const b = await body(c), before = await settings(), id = b.get("agent_ai"), choice = CHOICES.find((x) => x.id === id), cents = Number(b.get("agent_claude_cents"));
   if (!choice) return go(c, "/admin/agent", "", "Choose an AI model.");
@@ -173,7 +179,7 @@ admin.post("/admin/agent/settings", async (c) => {
     await put(k, String(v));
   }
   for (const k of ["agent_model_facts", "agent_model_write"]) { if (!/^[\w.-]{3,80}$/.test(b.get(k))) return go(c, "/admin/agent", "", "Enter a valid model name."); await put(k, b.get(k)); }
-  for (const k of ["agent_enabled", "agent_use_single", "photo_release", "photo_commons"]) await put(k, b.has(k) ? "1" : "0");
+  for (const k of ["agent_enabled", "agent_use_single", "photo_release", "photo_commons", "photo_subject"]) await put(k, b.has(k) ? "1" : "0");
   if (SOURCES.some(([k]) => k === b.get("agent_sources"))) await put("agent_sources", b.get("agent_sources"));
   const brief = b.get("agent_brief", 8000).replace(/\r\n/g, "\n") || EDITOR_BRIEF;
   if (before.agent_brief !== brief) { await setSetting("agent_brief", brief); changed.push("agent_brief changed"); }
@@ -202,9 +208,10 @@ admin.post("/admin/agent/feed/:id", async (c) => {
 admin.post("/admin/agent/story/:id", async (c) => {
   const id = Number(c.req.param("id"));
   if ((await body(c)).get("do") === "dismiss") { await run("update clusters set status='dismissed' where id=? and article_id is null", id); return go(c, "/admin/agent"); }
-  if (agentRunning()) return go(c, "/admin/agent", "", "Wait until the current run ends.");
   const u = me(c).id;
-  later(() => draftCluster(id, u), (why) => run("update clusters set note=? where id=?", why.slice(0, 300), id));
+  const wait = agentRunning();
+  if (!later(`story:${id}`, () => draftCluster(id, u), (why) => run("update clusters set note=? where id=? and article_id is null", why.slice(0, 300), id))) return go(c, "/admin/agent", "This story is already waiting to be written.");
+  if (wait) return go(c, "/admin/agent", "Your story is written next, as soon as the agent has finished the one it is on. Reload in a few minutes.");
   return go(c, "/admin/agent", `${aiName(await settings())} is writing the story. Reload in a few minutes: the draft, or the reason there is none, appears beside it.`);
 });
 
@@ -325,7 +332,6 @@ admin.get("/admin/settings", async (c) => {
   return page(c, <Desk title="Settings" path="/admin/settings" user={me(c)} {...notes(c)}>
       <form className="card" method="post" action="/admin/settings"><div className="cols">{SITE.map(([k, l, h]) => <Field label={l} name={k} value={s[k]} hint={h} lang="hi" />)}</div>
         <Toggle label="Keep the site out of search engines" name="noindex" on={s.noindex === "1"} hint="On until launch. Turn it off once the sample articles are gone and real ones are up." />
-        <Toggle label="Show a section photo when a story has none" name="stock_photos" on={s.stock_photos === "1"} hint="Readers see it marked as a symbolic picture. Search engines and shared links do not use it." />
         <Toggle label="Show source outlets under AI-assisted articles" name="show_sources" on={s.show_sources === "1"} hint="Off by default. Google's spam policy lists republishing other sites' content without adding value or citing the source as scraping, so turning this on is safer for search." />
         <Toggle label="Label AI-assisted articles" name="show_ai_label" on={s.show_ai_label === "1"} hint="When off, nothing on the public site says that AI helped with a story." />
         <button>Save settings</button></form>
@@ -338,7 +344,7 @@ admin.post("/admin/settings", async (c) => {
   const b = await body(c), old = { ...(await settings()) }, ch: string[] = [];
   if (!b.get("site_name")) return go(c, "/admin/settings", "", "The site needs a name.");
   for (const k of ["contact_email", "grievance_email"]) if (b.get(k) && !validEmail(b.get(k))) return go(c, "/admin/settings", "", "Check the email addresses.");
-  for (const k of [...SITE.map((x) => x[0]), "noindex", "stock_photos", "show_sources", "show_ai_label"]) { const v = k in DEFAULTS && ["noindex", "stock_photos", "show_sources", "show_ai_label"].includes(k) ? (b.has(k) ? "1" : "0") : b.get(k, 400); if (old[k] !== v) { await setSetting(k, v); ch.push(k); } }
+  for (const k of [...SITE.map((x) => x[0]), "noindex", "show_sources", "show_ai_label"]) { const v = k in DEFAULTS && ["noindex", "show_sources", "show_ai_label"].includes(k) ? (b.has(k) ? "1" : "0") : b.get(k, 400); if (old[k] !== v) { await setSetting(k, v); ch.push(k); } }
   if (ch.length) await audit(me(c).id, "settings.site", "", ch.join(", ")); return go(c, "/admin/settings", "Settings saved.");
 });
 admin.post("/admin/samples/add", async (c) => { const n = await addSamples(); await audit(me(c).id, "article.add_samples", "", String(n)); return go(c, "/admin/settings", `${n} sample articles added.`); });

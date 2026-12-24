@@ -54,9 +54,11 @@ function syncImage() {
   drawImage();
 }
 function stage(editing: boolean) { $("#img-pick").hidden = editing; $("#img-edit").hidden = !editing; $("#img-err").textContent = ""; }
+/** The article that is open, so that the library leaves out photos other articles use. */
+let composing = 0;
 async function openImages(done: typeof onImage) {
   onImage = done; stage(false); dialog("#d-image").showModal();
-  const list: any[] = await fetch("/workspace/media.json").then((r) => r.json()).catch(() => []);
+  const list: any[] = await fetch(`/workspace/media.json?for=${composing}`).then((r) => r.json()).catch(() => []);
   $("#img-lib").replaceChildren(...list.map((m) => {
     const b = document.createElement("button"); b.type = "button"; b.title = `${m.alt} (${m.credit})`;
     const i = new window.Image(); i.src = `/media/${m.id}`; i.alt = m.alt; i.loading = "lazy"; b.append(i);
@@ -103,6 +105,7 @@ const alertLine = (t: string) => { const s = $("#saved"); if (s) { s.textContent
 if ($("#composer")) start();
 function start() {
   const st = JSON.parse($("#composer").dataset.state!) as { id: number; version: number; status: string; body: string; live: boolean; cover: number | null; close: boolean; doubts: number };
+  composing = st.id;
   let dirty = false, edited = false, timer = 0, saving: Promise<boolean> | null = null, cover = st.cover;
 
   const menu = document.createElement("ul"); menu.className = "slash"; menu.hidden = true; menu.setAttribute("role", "listbox"); document.body.append(menu);

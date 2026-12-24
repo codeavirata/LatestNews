@@ -174,12 +174,12 @@ export const DEFAULTS: Record<string, string> = {
   desk_name: "न्यूज़ डेस्क",
   breaking_text: "", breaking_article: "", breaking_until: "0",
   contact_email: "", publisher_name: "", publisher_address: "", grievance_name: "", grievance_email: "",
-  stock_photos: "1", show_sources: "0", show_ai_label: "0", noindex: "1",
+  show_sources: "0", show_ai_label: "0", noindex: "1",
   ads_enabled: "0", ads_publisher: "", ads_slot_home: "", ads_slot_feed: "", ads_slot_article: "", ads_slot_end: "",
   agent_enabled: "0", agent_interval_min: "60", agent_min_outlets: "2", agent_window_hours: "24", agent_keep_hours: "24", agent_drafts_per_run: "3",
   agent_model_facts: "gemini-3.1-flash-lite", agent_model_write: "gemini-3.5-flash", agent_daily_calls: "20", agent_daily_calls_facts: "200",
   agent_ai: "claude", agent_claude_cents: "50",
-  agent_sources: "official_first", agent_words: "1200", agent_min_words: "250", agent_use_single: "1", agent_brief: EDITOR_BRIEF, photo_release: "1", photo_commons: "1",
+  agent_sources: "official_first", agent_words: "650", agent_min_words: "250", agent_use_single: "1", agent_brief: EDITOR_BRIEF, photo_release: "1", photo_commons: "1", photo_subject: "1",
   similarity_run_words: "9", similarity_overlap_pct: "12",
   autopublish: "0", autopublish_mode: "live", autopublish_paused_until: "0", autopublish_source: "official",
   autopublish_min_outlets: "3", autopublish_daily: "5", autopublish_gap_min: "30", autopublish_delay_min: "15", autopublish_from: "6", autopublish_to: "23",
@@ -228,6 +228,7 @@ export async function migrate() {
   await addColumn("feeds", "official", "integer not null default 0");
   await addColumn("items", "images", "text not null default '[]'");
   await addColumn("ai_usage", "cost", "real not null default 0");
+  await addColumn("articles", "photo_after", "integer not null default 0");
   await addColumn("clusters", "split", "integer not null default 0");
   if (!(await one("select 1 from categories"))) {
     for (const [i, c] of CATEGORIES.entries()) await run("insert into categories(slug,name,color,blurb,position) values(?,?,?,?,?)", ...c, i);
@@ -253,11 +254,12 @@ export async function migrate() {
   // A rewrite that was cut off could leave a story without its draft. The two are joined again.
   const lost = "select max(id) from articles where cluster_id=clusters.id and status<>'archived'";
   await run(`update clusters set status='drafted',article_id=(${lost}) where article_id is null and (${lost}) is not null`);
-  if (!(await one("select 1 from settings where key='owner_brief'"))) {
-    // The owner wrote a new brief and asked for more detailed articles.
-    await setSetting("agent_brief", EDITOR_BRIEF);
-    await run("update settings set value=? where key='agent_words' and value='900'", DEFAULTS.agent_words); cache = null;
-    await setSetting("owner_brief", "1");
+  if ((await one("select value from settings where key='owner_brief'"))?.value !== "2") {
+    // The owner wrote a second prompt, with a shorter length. The brief that was in use is kept in case it is wanted back.
+    const old = (await one("select value from settings where key='agent_brief'"))?.value;
+    if (old && old !== EDITOR_BRIEF) await setSetting("agent_brief_before", old);
+    await setSetting("agent_brief", EDITOR_BRIEF); await setSetting("agent_words", DEFAULTS.agent_words);
+    await setSetting("owner_brief", "2");
   }
 }
 

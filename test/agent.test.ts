@@ -9,7 +9,7 @@ import { act, decideAgain, nextSlot, publishQueued, reasonsToHold, takeDown } fr
 import { extractRelease } from "../src/agent/feeds.ts";
 import { searchCommons } from "../src/agent/photos.ts";
 import { rewordArticle } from "../src/agent/reword.ts";
-import { redraft, runAgent } from "../src/agent/run.ts";
+import { agentNow, agentRunning, closeLostRuns, later, redraft, runAgent, startAgent, stopAgent } from "../src/agent/run.ts";
 import { withoutShared } from "../src/lib/text.ts";
 import { mergeStories } from "../src/agent/cluster.ts";
 import { tick } from "../src/scheduler.ts";
@@ -39,7 +39,7 @@ const server = createServer((req, res) => {
   if (req.url!.endsWith(".png")) return void res.end(png(1200, 700));
   if (req.url!.startsWith("/closed")) return void res.end("<rss><channel></channel></rss>");
   let b = ""; req.on("data", (d) => (b += d)).on("end", () => {
-    const q = JSON.parse(b); seen.push({ url: req.url, user: q.contents[0].parts[0].text }); res.statusCode = status;
+    const q = JSON.parse(b); seen.push({ url: req.url, system: q.systemInstruction.parts[0].text, user: q.contents[0].parts[0].text }); res.statusCode = status;
     const asks = (t: string) => q.systemInstruction.parts[0].text.includes(t), answer = (o: object) => res.end(JSON.stringify({ candidates: [{ finishReason: "STOP", content: { parts: [{ text: JSON.stringify(o) }] } }] }));
     if (status === 200 && asks("fact checker")) return void answer({ unsupported: doubt ? [{ statement: "ग़लत बात", problem: "No report says so." }] : [] });
     if (status === 200 && reword && asks("You are a copy editor")) return void answer({ names: ["रामगढ़"], texts: q.contents[0].parts[0].text.split("\n\n").map((t: string, i: number) => ({ number: i + 1, text: reword!(t.split("\n")[0].replace(/^\d+\. /, "")) })) });
@@ -49,7 +49,7 @@ const server = createServer((req, res) => {
     const all3 = q.contents[0].parts[0].text.match(/<report number/g)?.map((_: string, i: number) => i + 1) ?? [];
     const facts = { other_event: [], disagreements: [], flags, facts: [{ fact: "शनिवार को रामगढ़ के नए पुल का लोकार्पण हुआ", reports: all3 }, { fact: "लागत 85 करोड़ रुपये", reports: all3 }, { fact: "40 गांव जुड़ेंगे", reports: all3 }, { fact: "सिर्फ़ एक जगह छपी बात", reports: [all3.length] }] };
     const p = copy ? "रामगढ़ में नदी पर बने नए पुल का शनिवार को उद्घाटन हुआ। पुल की लागत 85 करोड़ रुपये है और 40 गांव जुड़ेंगे।" : "रामगढ़ के लोगों का इंतज़ार ख़त्म हुआ। शनिवार से नया पुल चालू है और आसपास की 40 बस्तियों तक सीधी सड़क पहुंच गई है।";
-    const draft = { headline: "रामगढ़ का नया पुल चालू", headline_angle: "नाव का सफ़र ख़त्म, पुल से जुड़ीं 40 बस्तियां", dek: "चालीस बस्तियों को सीधी सड़क मिली।", slug: "ramgarh-new-bridge-opens", key_points: ["ख़र्च 85 करोड़ रुपये"], sections: [{ heading: "", paragraphs: [p, "इस पर 85 करोड़ रुपये ख़र्च हुए हैं। पहले लोगों को नाव या लंबे चक्कर वाले रास्ते पर निर्भर रहना पड़ता था, अब सफ़र छोटा हो गया है।", "<b>x</b>"] }], seo_title: "रामगढ़ पुल", seo_description: "रामगढ़ पुल चालू", category: "desh", tags: ["रामगढ़"], photo_search: "Ramgarh Bridge" };
+    const draft = { headline: "रामगढ़ का नया पुल चालू", headline_angle: "नाव का सफ़र ख़त्म, पुल से जुड़ीं 40 बस्तियां", dek: "चालीस बस्तियों को सीधी सड़क मिली।", slug: "ramgarh-new-bridge-opens", key_points: ["ख़र्च 85 करोड़ रुपये"], sections: [{ heading: "", paragraphs: [p, "इस पर 85 करोड़ रुपये ख़र्च हुए हैं। पहले लोगों को नाव या लंबे चक्कर वाले रास्ते पर निर्भर रहना पड़ता था, अब सफ़र छोटा हो गया है।", "<b>x</b>"] }], seo_title: "रामगढ़ पुल", seo_description: "रामगढ़ पुल चालू", category: "desh", tags: ["रामगढ़"] };
     res.end(JSON.stringify(status === 200 ? { candidates: [{ finishReason: "STOP", content: { parts: [{ text: JSON.stringify(asks("researcher") ? facts : draft) }] } }] } : { error: { message: "quota" } }));
   });
 });
@@ -60,7 +60,7 @@ before(async () => {
   await migrate(); await run("delete from feeds");
   for (const k of ["a", "b", "c"]) await run("insert into feeds(outlet,url) values(?,?)", `संस्था ${k}`, `${base}/feed/${k}`);
   await run("insert into feeds(outlet,url) values(?,?)", "बंद", `${base}/closed/feed`);
-  await setSetting("agent_drafts_per_run", "1"); await setSetting("agent_min_outlets", "3"); await setSetting("agent_daily_calls", "500"); await setSetting("agent_daily_calls_facts", "500"); await setSetting("agent_min_words", "10"); await setSetting("photo_commons", "0");
+  await setSetting("agent_drafts_per_run", "1"); await setSetting("agent_min_outlets", "3"); await setSetting("agent_daily_calls", "500"); await setSetting("agent_daily_calls_facts", "500"); await setSetting("agent_min_words", "10"); await setSetting("photo_commons", "0"); await setSetting("photo_subject", "0");
   for (const [k, v] of Object.entries({ autopublish_source: "any", autopublish_delay_min: "0", autopublish_gap_min: "0", autopublish_from: "0", autopublish_to: "0", autopublish_min_words: "10", autopublish_hold_single: "0" })) await setSetting(k, v);
 });
 after(() => { server.close(); server.closeAllConnections(); });
@@ -76,6 +76,8 @@ test("reads feeds, groups one event, drafts it for review and publishes nothing"
   assert.equal(JSON.parse(a.checks).tooClose, false); assert.deepEqual(JSON.parse(a.checks).single, ["सिर्फ़ एक जगह छपी बात"]);
   // The writer is given facts only, never the outlets' sentences, and is told which facts rest on one outlet.
   const w = seen.find((s) => !s.url.includes("lite")).user; assert.ok(!w.includes("नदी पर बने नए पुल का शनिवार")); assert.match(w, /सिर्फ़ एक जगह छपी बात \[one outlet only\]/);
+  // The writer works from the owner's prompts, with the length an admin set.
+  const rules = seen.find((s) => !s.url.includes("lite")).system; assert.match(rules, /at most 12 words/); assert.match(rules, /Write 500 to 750 words/); assert.match(rules, /आपके लिए इसका क्या मतलब है/); assert.match(rules, /never state one of them as settled/);
   assert.match((await one("select last_error from feeds where outlet='बंद'"))!.last_error, /robots/);
 });
 test("a draft that copies a source cannot be published", async () => {
@@ -198,4 +200,21 @@ test("the daily limit stops calls to Gemini", async () => {
   await setSetting("agent_daily_calls", "1"); await setSetting("agent_daily_calls_facts", "1"); await setSetting("autopublish", "0"); const n = seen.length;
   const c = (await one("select cluster_id from articles where origin='ai' and title like '%पुल%' order by (select count(*) from items i where i.cluster_id=articles.cluster_id) desc"))!.cluster_id; await run("delete from articles where cluster_id=?", c); await run("update clusters set status='new',article_id=null where id=?", c);
   await runAgent("test"); assert.equal(seen.length, n); assert.match((await one("select log from agent_runs order by id desc"))!.log, /Daily limit/);
+});
+test("a run can be stopped, shows what it does, and one that died does not block the next", async () => {
+  await setSetting("agent_daily_calls", "500"); await setSetting("agent_daily_calls_facts", "500");
+  assert.equal(await stopAgent(), false);
+  assert.equal(await startAgent("test"), true); assert.equal(await startAgent("test"), false); assert.match(agentNow()!.doing, /Collecting/);
+  const id = agentNow()!.id; assert.equal(await stopAgent(), true); assert.equal(agentRunning(), false);
+  await new Promise((r) => setTimeout(r, 300));
+  const stopped = (await one("select * from agent_runs where id=?", id))!; assert.ok(stopped.finished_at); assert.match(stopped.log, /Stopped by an editor/); assert.equal(stopped.drafted, 0);
+  // A step that never comes back counts as dead after 16 minutes.
+  assert.equal(await startAgent("test"), true); const dead = agentNow()!, real = Date.now;
+  Date.now = () => real() + 17 * 60e3; try { assert.equal(agentRunning(), false); await closeLostRuns(); assert.match((await one("select log from agent_runs where id=?", dead.id))!.log, /Cut off/); } finally { Date.now = real; }
+  await new Promise((r) => setTimeout(r, 500));
+});
+test("a story asked for twice is written once", async () => {
+  let n = 0; const job = async () => { n++; await new Promise((r) => setTimeout(r, 20)); return { id: 1 }; };
+  assert.equal(later("story:1", job, async () => {}), true); assert.equal(later("story:1", job, async () => {}), false); assert.equal(later("story:2", job, async () => {}), true);
+  await new Promise((r) => setTimeout(r, 60)); assert.equal(n, 2); assert.equal(later("story:1", job, async () => {}), true); await new Promise((r) => setTimeout(r, 40));
 });

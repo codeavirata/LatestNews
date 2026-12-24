@@ -7,7 +7,7 @@ import { Heading as H } from "@astryxdesign/core/Heading";
 import { Theme } from "@astryxdesign/core/theme";
 import { config } from "../config.ts";
 import { all, categories, settings, type Row } from "../db.ts";
-import { breaking, talking, trending } from "../lib/content.ts";
+import { breaking, general, REPRESENTS, talking, trending } from "../lib/content.ts";
 import { atLeast } from "../lib/auth.ts";
 import { emailReady } from "../lib/email.ts";
 import { agoHi, clockHi, todayHi } from "../lib/text.ts";
@@ -142,10 +142,13 @@ export const Unit = ({ title, href, h1, more, children, className = "" }: { titl
   <section className={`box ${className}`.trim()}><Heading href={href} h1={h1} more={more}>{title}</Heading>{children}</section>
 );
 
-/** The story's own photo or, without one, the section photo that `dress` chose. */
-export const Cover = ({ a, eager }: { a: Row; eager?: boolean }) => {
-  const load = { loading: eager ? "eager" : "lazy", fetchPriority: eager ? "high" : undefined } as const;
-  return <div className="cover">{a.cover_id ? <img src={`/media/${a.cover_id}`} alt={a.cover_alt} width={a.cover_w} height={a.cover_h} {...load} /> : <img src={`/stock/${a.stock.file}`} alt={a.stock.alt} width="1024" height="576" {...load} />}</div>;
+export const Cover = ({ a, eager }: { a: Row; eager?: boolean }) =>
+  <div className="cover"><img src={`/media/${a.cover_id}`} alt={a.cover_alt} width={a.cover_w} height={a.cover_h} loading={eager ? "eager" : "lazy"} fetchPriority={eager ? "high" : undefined} /></div>;
+/** What a photo shows and who took it. Creative Commons asks for a link to the licence as well. */
+export const Caption = ({ a }: { a: Row }) => {
+  if (!a.cover_credit && !a.cover_alt) return null;
+  const label = general(a), credit = String(a.cover_credit ?? "").slice(label ? REPRESENTS.length : 0).replace(/^: /, ""), cc = /^(.*?)(CC BY(-SA)? (\d\.\d))(.*)$/.exec(credit), by = cc ? cc[1].replace(/, $/, "") : credit;
+  return <figcaption>{label && `${REPRESENTS}। `}{a.cover_alt}{credit && <> ({a.cover_source ? <a href={a.cover_source} rel="noopener nofollow">{by}</a> : by}{cc && <>, <a href={`https://creativecommons.org/licenses/by${cc[3] ? "-sa" : ""}/${cc[4]}/`} rel="license noopener">{cc[2]}</a>{cc[5]}</>})</>}</figcaption>;
 };
 export const Time = ({ t }: { t: number }) => <time dateTime={new Date(t).toISOString()}>{agoHi(t)}</time>;
 export const Clock = ({ t }: { t: number }) => <time className="clock" dateTime={new Date(t).toISOString()}>{clockHi(t)}</time>;
@@ -155,8 +158,8 @@ export const ShareButton = ({ a }: { a: Row }) => <button type="button" classNam
 type CardProps = { a: Row; size?: "lead" | "top" | "row" | "thumb" | "text"; level?: 2 | 3; cat?: boolean };
 /** `lead` opens a page, `top` opens a panel, `row` is a story in a listing, `thumb` is a headline beside a small photo, `text` is a headline alone. */
 export const Card = ({ a, size = "row", level = size === "row" || size === "lead" ? 2 : 3, cat = true }: CardProps) => (
-  <article className={`card ${size}${a.cover_id || a.stock ? "" : " plain"}`}>
-    {(a.cover_id || a.stock) && size !== "text" ? <a className="pic" href={`/news/${a.slug}`} tabIndex={-1} aria-hidden="true"><Cover a={a} eager={size === "lead"} /></a> : null}
+  <article className={`card ${size}${a.cover_id ? "" : " plain"}`}>
+    {a.cover_id && size !== "text" ? <a className="pic" href={`/news/${a.slug}`} tabIndex={-1} aria-hidden="true"><Cover a={a} eager={size === "lead"} /></a> : null}
     <div className="words">
       <H level={level} textWrap="pretty"><a href={`/news/${a.slug}`}>{a.title}</a></H>
       {a.dek && size !== "text" && size !== "thumb" && <p className="dek">{a.dek}</p>}
