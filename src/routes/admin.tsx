@@ -350,7 +350,7 @@ admin.get("/admin/settings", async (c) => {
   const s = await settings(), samples = Number((await one("select count(*) n from articles where is_sample=1"))!.n), total = Number((await one("select count(*) n from articles"))!.n);
   return page(c, <Desk title="Settings" path="/admin/settings" user={me(c)} {...notes(c)}>
       <form className="card" method="post" action="/admin/settings"><div className="cols">{SITE.map(([k, l, h]) => <Field label={l} name={k} value={s[k]} hint={h} lang="hi" />)}</div>
-        <Toggle label="Keep the site out of search engines" name="noindex" on={s.noindex === "1"} hint="On until launch. Turn it off once the sample articles are gone and real ones are up." />
+        <Toggle label="Keep the site out of search engines" name="noindex" on={s.noindex === "1"} hint="Leave this off. When it is on, Google and other search engines drop every page of the site." />
         <Toggle label="Show source outlets under AI-assisted articles" name="show_sources" on={s.show_sources === "1"} hint="Off by default. Google's spam policy lists republishing other sites' content without adding value or citing the source as scraping, so turning this on is safer for search." />
         <Toggle label="Label AI-assisted articles" name="show_ai_label" on={s.show_ai_label === "1"} hint="When off, nothing on the public site says that AI helped with a story." />
         <button>Save settings</button></form>

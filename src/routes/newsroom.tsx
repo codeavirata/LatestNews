@@ -40,7 +40,7 @@ async function setup(): Promise<{ label: string; done: boolean; href: string; ho
     { label: "Name a grievance officer", done: !!s.grievance_name && !!s.grievance_email, href: "/admin/settings", how: "In Settings" },
     { label: "Publish the first article", done: real > 0, href: "/workspace/articles", how: "Write one, or review an AI draft" },
     { label: "Delete the sample articles", done: !samples, href: "/admin/settings", how: "In Settings" },
-    { label: "Let search engines in", done: s.noindex !== "1", href: "/admin/settings", how: "In Settings, once real articles are up" },
+    { label: "Let search engines in", done: s.noindex !== "1", href: "/admin/settings", how: "In Settings, turn off “Keep the site out of search engines”" },
   ];
 }
 type Todo = { text: string; why: string; act: string; href: string };

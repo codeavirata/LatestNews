@@ -31,6 +31,8 @@ app.use("*", async (c, next) => {
     const o = c.req.header("origin"), site = c.req.header("sec-fetch-site");
     if ((o && o !== new URL(config.siteUrl).origin) || (!o && site && site !== "same-origin")) return c.text("This request came from another site.", 403);
   }
+  // One address for each page: /desh/ leads to /desh.
+  if (c.req.method === "GET" && /[^/]\/+$/.test(c.req.path) && !c.req.path.startsWith("//")) return c.redirect(new URL(c.req.url).pathname.replace(/\/+$/, "") + new URL(c.req.url).search, 301);
   await next();
   const h = c.res.headers, secret = PRIVATE.test(c.req.path);
   h.set("x-frame-options", "SAMEORIGIN");
@@ -38,6 +40,8 @@ app.use("*", async (c, next) => {
   h.set("x-content-type-options", "nosniff");
   h.set("referrer-policy", "strict-origin-when-cross-origin");
   h.set("permissions-policy", "camera=(), microphone=(), geolocation=()");
+  // Trial copies of the site run on other addresses. Only the real one belongs in search results.
+  if (new URL(c.req.url).hostname !== new URL(config.siteUrl).hostname) h.set("x-robots-tag", "noindex");
   if (isHttps) h.set("strict-transport-security", "max-age=31536000");
   // Ads load scripts from many Google hosts, so public pages relax only the script rules, and only while ads are on.
   const ads = !secret && (await settings()).ads_enabled === "1";

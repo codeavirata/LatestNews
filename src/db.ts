@@ -174,7 +174,7 @@ export const DEFAULTS: Record<string, string> = {
   desk_name: "न्यूज़ डेस्क",
   breaking_text: "", breaking_article: "", breaking_until: "0",
   contact_email: "", publisher_name: "", publisher_address: "", grievance_name: "", grievance_email: "",
-  show_sources: "0", show_ai_label: "0", noindex: "1",
+  show_sources: "0", show_ai_label: "0", noindex: "0",
   ads_enabled: "0", ads_publisher: "", ads_slot_home: "", ads_slot_feed: "", ads_slot_article: "", ads_slot_end: "",
   agent_enabled: "0", agent_interval_min: "60", agent_min_outlets: "2", agent_window_hours: "24", agent_keep_hours: "24", agent_drafts_per_run: "3",
   agent_model_facts: "gemini-3.1-flash-lite", agent_model_write: "gemini-3.5-flash", agent_daily_calls: "20", agent_daily_calls_facts: "200",
