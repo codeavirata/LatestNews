@@ -220,12 +220,16 @@ function start() {
     if (!st.live && !(await save())) return;
     const r = await fetch(`/workspace/api/${st.id}/${name}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ version: st.version, ...body }) }).catch(() => null);
     const j = await r?.json().catch(() => null);
-    if (!r?.ok) return say(j?.error ?? "That did not work. Try again.", true);
+    if (!r?.ok) {
+      const box = $("#reword-box"); if (box && /too close/.test(j?.error ?? "")) { box.hidden = false; box.closest("details")!.open = true; box.scrollIntoView({ block: "center" }); }
+      return say(j?.error ?? "That did not work. Try again.", true);
+    }
     dirty = false; location.href = j.go;
   }
   const on = (id: string, f: () => void) => { const e = $(id); if (e) e.onclick = f; };
   // Steps that remove something ask for a second press on the same button.
   const twice = (id: string, name: string) => { let armed = false; on(id, () => { if (armed) return void act(name); armed = true; $(id).textContent = "Press again to confirm"; setTimeout(() => { armed = false; $(id).textContent = name === "delete" ? "Delete article" : "Unpublish"; }, 4000); }); };
+  on("#reword", async () => { const b = $("#reword") as HTMLButtonElement; b.disabled = true; b.textContent = "Rewording"; await act("reword"); b.disabled = false; b.textContent = "Reword close passages"; });
   on("#publish", () => act("publish")); on("#submit", () => act("submit")); on("#changes", () => act("changes", { note: val("#note") }));
   on("#schedule", () => act("schedule", { at: new Date(val("#at")).getTime() })); on("#add-correction", () => act("correction", { note: val("#correction") }));
   on("#update-live", () => save(true)); on("#recheck", async () => { dirty = true; if (await save()) location.reload(); });

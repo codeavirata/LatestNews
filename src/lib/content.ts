@@ -126,30 +126,37 @@ export async function snapshot(id: number, userId: number | null, label: string)
 }
 
 /* ---------- checks ---------- */
-export interface Checks { headlines?: string[]; similarity?: { overlapPct: number; longestRun: number; passage: string; outlet: string }; tooClose?: boolean; numbers?: string[]; flags?: string[]; outlets?: number; words?: number; official?: boolean; releaseOverlapPct?: number; single?: string[]; singleUsed?: boolean; unsupported?: string[]; unchecked?: boolean; cleared?: boolean; disagreements?: string[] }
+export interface Checks { headlines?: string[]; names?: string[]; similarity?: { overlapPct: number; longestRun: number; passage: string; outlet: string }; tooClose?: boolean; numbers?: string[]; flags?: string[]; outlets?: number; words?: number; official?: boolean; releaseOverlapPct?: number; single?: string[]; singleUsed?: boolean; unsupported?: string[]; unchecked?: boolean; cleared?: boolean; disagreements?: string[] }
 
 /** Marks a report whose text was deleted. Its name and link stay with the article. */
 export const CLEARED = "cleared";
 const checkText = (a: { title: string; dek?: string; body?: string }, points: string[]) => [a.title, a.dek ?? "", points.join(". "), plain(a.body ?? "")].join(". ");
-async function compare(clusterId: number, text: string): Promise<Checks> {
-  const s = await settings();
+export interface Comparable { all: { outlet: string; official: boolean; text: string }[]; releases: { outlet: string; text: string }[]; outlets: { outlet: string; text: string }[] }
+/** The reports behind a story, ready to compare wording with. Nothing once their text has been deleted. */
+export async function comparable(clusterId: number): Promise<Comparable | null> {
   const rows = await all("select i.outlet,i.title,i.summary,i.body,i.page_status,f.official from items i join feeds f on f.id=i.feed_id where i.cluster_id=?", clusterId);
   // With part of the text gone a new comparison would say too little, so the last full one stands.
-  if (rows.some((i) => i.page_status === CLEARED)) return { cleared: true };
+  if (rows.some((i) => i.page_status === CLEARED)) return null;
   const src = rows.map((i) => ({ outlet: i.outlet as string, official: !!i.official, text: `${i.title}. ${i.summary}. ${i.body}` }));
-  if (!src.length) return {};
   // Government releases may be reused, so words an outlet took from one do not count as the outlet's own.
   const releases = src.filter((x) => x.official), outlets = src.filter((x) => !x.official).map((x) => ({ ...x, text: withoutShared(x.text, releases.map((r) => r.text)) }));
-  const sim = similarity(text, outlets);
+  return { all: src, releases, outlets };
+}
+export const isClose = (x: { longestRun: number; overlapPct: number }, s: Record<string, string>) => x.longestRun >= Number(s.similarity_run_words) || x.overlapPct >= Number(s.similarity_overlap_pct);
+async function compare(clusterId: number, text: string, names: string[] = []): Promise<Checks> {
+  const s = await settings(), c = await comparable(clusterId);
+  if (!c) return { cleared: true };
+  if (!c.all.length) return {};
+  const { all: src, releases, outlets } = c, sim = similarity(text, outlets, names);
   return {
-    similarity: sim, tooClose: sim.longestRun >= Number(s.similarity_run_words) || sim.overlapPct >= Number(s.similarity_overlap_pct),
+    similarity: sim, tooClose: isClose(sim, s),
     numbers: unsupportedNumbers(text, src.map((x) => x.text)), outlets: new Set(src.map((x) => x.outlet)).size, official: releases.length > 0, releaseOverlapPct: similarity(text, releases).overlapPct, words: words(text).length,
   };
 }
 export async function runChecks(id: number): Promise<Checks> {
   const a = await one("select title,dek,body,key_points,cluster_id,checks from articles where id=?", id);
   if (!a?.cluster_id) return {};
-  const text = checkText(a as any, parseList(a.key_points)), checks: Checks = { ...JSON.parse(a.checks || "{}"), ...(await compare(a.cluster_id, text)) };
+  const text = checkText(a as any, parseList(a.key_points)), old: Checks = JSON.parse(a.checks || "{}"), checks: Checks = { ...old, ...(await compare(a.cluster_id, text, old.names)) };
   if (checks.cleared) {
     checks.words = words(text).length;
     // The block ends once the marked passage has been rewritten.
@@ -163,8 +170,8 @@ export async function wouldBlock(id: number, i: ArticleInput): Promise<string[]>
   const out: string[] = [];
   if (!i.title.trim()) out.push("Add a headline.");
   if (plain(i.body ?? "").length < 200) out.push("The body is too short. Write at least 200 characters.");
-  const a = await one("select cluster_id from articles where id=?", id);
-  if (a?.cluster_id && (await compare(a.cluster_id, checkText(i, i.key_points ?? []))).tooClose) out.push("The wording is too close to a source. Rewrite the marked passage, then try again.");
+  const a = await one("select cluster_id,checks from articles where id=?", id);
+  if (a?.cluster_id && (await compare(a.cluster_id, checkText(i, i.key_points ?? []), JSON.parse(a.checks || "{}").names)).tooClose) out.push("The wording is too close to a source. Rewrite the marked passage, then try again.");
   return out;
 }
 
@@ -175,7 +182,7 @@ export async function blockers(id: number): Promise<string[]> {
   const out: string[] = [];
   if (!a.title.trim()) out.push("Add a headline.");
   if (plain(a.body).length < 200) out.push("The body is too short. Write at least 200 characters.");
-  if ((await runChecks(id)).tooClose) out.push("The wording is too close to a source. Rewrite the marked passage, then try again.");
+  if ((await runChecks(id)).tooClose) out.push("The wording is too close to a source. Press \"Reword close passages\" under Sources and checks, or rewrite the marked passage yourself.");
   return out;
 }
 

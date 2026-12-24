@@ -107,12 +107,19 @@ export interface Similarity { overlapPct: number; longestRun: number; passage: s
 /**
  * How close a draft is to any one source: the share of the draft's five-word
  * sequences found in that source, and the longest run of identical words.
+ * Names and official titles cannot be worded differently, so they do not count. The words around them still do.
  */
-export function similarity(draft: string, sources: { outlet: string; text: string }[]): Similarity {
-  const d = words(draft);
+export function similarity(draft: string, sources: { outlet: string; text: string }[], names: string[] = []): Similarity {
+  const list = names.map(words).filter((n) => n.length).sort((a, b) => b.length - a.length);
+  const strip = (all: string[]) => {
+    const at: number[] = [];
+    for (let i = 0; i < all.length; ) { const n = list.find((n) => n.every((w, k) => all[i + k] === w)); if (n) i += n.length; else at.push(i++); }
+    return at;
+  };
+  const full = words(draft), at = strip(full), d = at.map((i) => full[i]);
   let worst: Similarity = { overlapPct: 0, longestRun: 0, passage: "", outlet: "" };
   for (const src of sources) {
-    const s = words(src.text);
+    const whole = words(src.text), s = strip(whole).map((i) => whole[i]);
     const N = 5;
     const grams = new Set<string>();
     for (let i = 0; i + N <= s.length; i++) grams.add(s.slice(i, i + N).join(" "));
@@ -131,7 +138,7 @@ export function similarity(draft: string, sources: { outlet: string; text: strin
       const longer = best > worst.longestRun;
       worst = {
         overlapPct: Math.max(worst.overlapPct, Math.round(pct * 10) / 10), longestRun: Math.max(worst.longestRun, best),
-        passage: longer ? d.slice(end - best, end).join(" ") : worst.passage, outlet: longer || !worst.outlet ? src.outlet : worst.outlet,
+        passage: longer ? full.slice(at[end - best], at[end - 1] + 1).join(" ") : worst.passage, outlet: longer || !worst.outlet ? src.outlet : worst.outlet,
       };
     }
   }

@@ -25,6 +25,12 @@ test("copied wording is caught, fresh wording is not", () => {
 test("numbers missing from every report are listed", () => {
   assert.deepEqual(unsupportedNumbers("हादसे में 12 घायल, 3 गंभीर, लागत 1,200 करोड़", ["१२ लोग घायल", "1200 करोड़"]), ["3"]);
 });
+test("names do not count as copied, the words around them do", () => {
+  const src = [{ outlet: "x", text: "केंद्रीय सड़क परिवहन और राजमार्ग मंत्री नितिन गडकरी ने बुधवार को नई सड़क की नींव रखी और काम की समय सीमा बताई" }], names = ["केंद्रीय सड़क परिवहन और राजमार्ग मंत्री", "नितिन गडकरी"];
+  const own = "नई सड़क पर काम शुरू हो गया है। केंद्रीय सड़क परिवहन और राजमार्ग मंत्री नितिन गडकरी ने इसका शिलान्यास किया।", copied = "नितिन गडकरी ने बुधवार को नई सड़क की नींव रखी और काम की समय सीमा बताई";
+  assert.ok(similarity(own, src).longestRun >= 9); assert.ok(similarity(own, src, names).longestRun < 4);
+  const c = similarity(copied, src, names); assert.ok(c.longestRun >= 9); assert.match(c.passage, /नींव रखी/);
+});
 test("RSS and Atom feeds are read", () => {
   const rss = parseFeed(`<?xml version="1.0"?><rss><channel><item><title><![CDATA[पहली &amp; ख़बर]]></title><link>https://a.in/1</link><description>&lt;p&gt;सार&lt;/p&gt;</description><pubDate>Wed, 23 Dec 2026 10:00:00 IST</pubDate></item></channel></rss>`, Date.parse("2027-01-01"));
   assert.deepEqual([rss[0].title, rss[0].summary, rss[0].url], ["पहली & ख़बर", "सार", "https://a.in/1"]);
