@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { Hono, type Context } from "hono";
 import { sniff } from "../lib/images.ts";
 import { all, audit, categories, now, one, run, settings, type Row } from "../db.ts";
@@ -6,12 +7,13 @@ import { atLeast, limited, requireRole } from "../lib/auth.ts";
 import { hasAi, usesClaude } from "../agent/ai.ts";
 import { later, redraft } from "../agent/run.ts";
 import { DONE, rewording, startReword } from "../agent/reword.ts";
-import { assist, canAssist } from "../agent/assist.ts";
+import { advise, assist, canAssist } from "../agent/assist.ts";
+import { QuotaError } from "../agent/gemini.ts";
 import { blockers, createArticle, fullArticle, listPublished, publish, removeArticle, runChecks, saveArticle, search, snapshot, unpublish, wouldBlock, type ArticleInput } from "../lib/content.ts";
 import { dayKey, parseList, plain, slugify } from "../lib/text.ts";
 import { articlePage } from "./public.tsx";
 import { asset } from "../views/layout.tsx";
-import { brief, DeleteLink, Desk, Field, STATUS, Status, when } from "../views/admin-layout.tsx";
+import { brief, DeleteLink, Desk, Field, Menu, STATUS, Status, when } from "../views/admin-layout.tsx";
 import { Pick } from "../views/form.tsx";
 import { Icon, type IconName } from "../views/icons.tsx";
 import { page } from "../views/render.ts";
@@ -138,52 +140,66 @@ workspace.post("/workspace/new", async (c) => {
   return c.redirect(`/workspace/edit/${id}`, 303);
 });
 
-/** The writing tools, in groups: command, name, and an icon or letter where that says enough. */
-const TOOLS: [string, string, string?][][] = [
-  [["undo", "Undo", "undo"], ["redo", "Redo", "redo"]], [["bold", "Bold", "B"], ["italic", "Italic", "I"]], [["h2", "Heading"], ["h3", "Subheading"]], [["ul", "List", "list"], ["quote", "Quote", "quote"], ["link", "Link", "link"]],
-  [["image", "Image", "image"], ["video", "Video", "video"], ["table", "Table", "table"]], [["also", "Also read"]],
-];
+/** The tools most stories need stand in the open, with their names. The others are one press away under "More tools". */
+const TOOLS: [string, string, IconName?][] = [["h2", "Heading"], ["ul", "List", "list"], ["link", "Link", "link"], ["image", "Photo", "image"]];
+const MORE_TOOLS: [string, string, IconName?][] = [["h3", "Small heading"], ["italic", "Italic"], ["quote", "Quote", "quote"], ["video", "YouTube video", "video"], ["table", "Table", "table"], ["also", "Also read link", "list"]];
+const Tools = ({ set }: { set: typeof TOOLS }) => <>{set.map(([d, l, icon]) => <button key={d} type="button" data-cmd={d}>{icon && <Icon name={icon} />}{l}</button>)}</>;
+/** One folded job beside the text. They share a name, so opening one closes the last. */
+const Box = ({ title, note, open, children }: { title: string; note?: ReactNode; open?: boolean; children: ReactNode }) => <details name="box" open={open}><summary><span>{title}</span>{note && <span className="soft">{note}</span>}</summary>{children}</details>;
 workspace.get("/workspace/edit/:id", async (c) => {
   const u = c.get("user")!, a = await load(c);
   if (!a) return c.notFound();
-  const editor = atLeast(u, "editor"), cats = await categories();
+  const editor = atLeast(u, "editor"), cats = await categories(), live = a.status === "published";
   const series = await all("select id,title from series order by id desc");
   const people = editor ? await all("select id,name from users where role<>'reader' and disabled=0 order by name") : [];
   const items = a.cluster_id && editor ? await all("select outlet,title,url,page_status from items where cluster_id=? order by (select official from feeds f where f.id=feed_id) desc, outlet", a.cluster_id) : [];
   const k = a.cluster_id ? await runChecks(a.id) : {} as any;
   const extra = JSON.parse(a.checks || "{}");
   const talk = await all("select n.*,u.name from notes n left join users u on u.id=n.user_id where n.article_id=? order by n.id", a.id);
-  const state = { id: a.id, version: a.version, status: a.status, body: a.body, live: a.status === "published", cover: a.cover_id };
-  const heads = extra.headlines?.length > 1 && !a.published_at && <details open><summary>Headlines to choose from</summary>
-            {extra.headlines.slice(0, 3).map((h: string, i: number) => <div className="idea" key={i}><span className="soft">{["Sharp and direct", "Angle", "For search"][i]}</span><p lang="hi">{h}</p><button type="button" className="quiet" data-headline={h}>Use</button></div>)}
-          </details>;
+  const doubts = editor && items.length ? [k.numbers?.length > 0, extra.flags?.length > 0, extra.disagreements?.length > 0, extra.unsupported?.length > 0, extra.unchecked, k.releaseOverlapPct >= 30].filter(Boolean).length : 0;
+  const state = { id: a.id, version: a.version, status: a.status, body: a.body, live, cover: a.cover_id, close: !!k.tooClose, doubts };
+  const heads = extra.headlines?.length > 1 && !a.published_at;
   return page(c, <Desk title={a.title ? "Edit article" : "New article"} path="/workspace/articles" user={u} wide {...notes(c)} actions={<>
-      <Status of={a.status} /><span id="saved" role="status" className="soft"></span>
-      <button type="button" className="quiet" id="focus">Focus</button><button type="button" className="quiet" id="history">History</button><button type="button" className="quiet" id="preview">Mobile preview</button>
-      {a.status === "published" ? <><a className="button quiet" href={`/news/${a.slug}`} target="_blank">View</a><button type="button" id="update-live">Update live article</button></>
+      <span className="stage"><Status of={a.status} /></span><span id="saved" role="status" className="soft">{live ? "" : "Saved"}</span>
+      <button type="button" className="quiet" id="preview">Preview</button>
+      <Menu>
+        <button type="button" className="on-phone" id="preview-2">Preview</button>
+        {live && <a href={`/news/${a.slug}`} target="_blank">Open on the site</a>}
+        <button type="button" id="history">Older versions</button><button type="button" id="focus">Show only the text</button>
+        {a.origin === "human" && <button type="button" id="copy">Copy to a new draft</button>}
+        {editor && live && <button type="button" id="unpublish" data-stay>Unpublish</button>}
+        {editor && live && <a className="danger" href={`/workspace/delete?id=${a.id}`}>Delete live article</a>}
+        {(editor || a.status === "draft") && !live && <button type="button" className="danger" id="delete" data-stay>Delete article</button>}
+      </Menu>
+      {live ? <button type="button" id="update-live">Update live article</button>
         : editor ? <button type="button" id="publish">Publish</button> : a.status === "review" ? <span>Waiting for review</span> : <button type="button" id="submit">Send for review</button>}
     </>}>
       {a.review_note && <p className="msg"><b>Note from review:</b> {a.review_note}</p>}
       <p className="msg" id="others" role="status" hidden></p>
       <div className="composer" id="composer" data-state={JSON.stringify(state)}>
         <section className="write" lang="hi">
-          <textarea id="title" rows={1} placeholder="शीर्षक" aria-label="Headline" defaultValue={a.title} />
+          <textarea id="title" rows={1} placeholder="शीर्षक लिखें" aria-label="Headline" defaultValue={a.title} />
           <textarea id="dek" rows={1} placeholder="एक पंक्ति में ख़बर का सार" aria-label="Summary line" defaultValue={a.dek} />
           <div className="tools" role="toolbar" aria-label="Formatting" lang="en">
-            {TOOLS.map((set, i) => <div key={i}>{set.map(([d, l, icon]) => <button key={d} type="button" data-cmd={d} title={l} aria-label={icon ? l : undefined}>{icon ? icon.length === 1 ? icon === "I" ? <em>I</em> : <b>{icon}</b> : <Icon name={icon as IconName} /> : l}</button>)}</div>)}
+            <button type="button" data-cmd="undo" title="Undo" aria-label="Undo"><Icon name="undo" /></button><button type="button" data-cmd="redo" title="Redo" aria-label="Redo"><Icon name="redo" /></button>
+            <button type="button" data-cmd="bold"><b>Bold</b></button><Tools set={TOOLS} /><Menu label="More tools"><Tools set={MORE_TOOLS} /></Menu><button type="button" id="as-markdown" aria-pressed="false" title="Write with signs such as ## and **">Markdown</button>
           </div>
           <div className="tools" id="table-tools" role="toolbar" aria-label="Table" lang="en" hidden>{[["row+", "Add row"], ["col+", "Add column"], ["row-", "Remove row"], ["col-", "Remove column"], ["table-", "Remove table"]].map(([d, l]) => <button key={d} type="button" data-table={d}>{l}</button>)}</div>
           <div id="editor"></div>
+          <div id="md" hidden><textarea id="markdown" rows={12} aria-label="Article body in Markdown" placeholder="यहां Markdown में लिखें।" spellCheck={false}></textarea>
+            <details lang="en"><summary>Markdown signs</summary><dl className="signs">{[["## Heading", "Heading"], ["### Small heading", "Small heading"], ["**words**", "Bold"], ["*words*", "Italic"], ["- first", "List"], ["1. first", "Numbered list"], ["> words", "Quote"], ["[words](https://…)", "Link"], ["![what it shows](/media/12)", "Photo, easiest with the Photo button"], ["A YouTube address on its own line", "Video"], ["An empty line", "New paragraph"]].map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl></details></div>
           <p id="count" className="soft" lang="en"></p>
         </section>
-        <aside className="panel">
-          {!k.tooClose && heads}
-          {items.length > 0 && <details open><summary>Sources and checks</summary>
-            <p className="soft">For editors only. Compare the facts with these reports.</p>
-            <ul className="plain" lang="hi">{items.map((i) => <li><a href={i.url} target="_blank" rel="noopener noreferrer"><b>{i.outlet}</b> {i.title}</a></li>)}</ul>
-            {k.cleared && <p className="soft">The text of these reports has been deleted, so the checks below are from before that. Open the links to compare.</p>}
-            {k.similarity && <p className={k.tooClose ? "bad" : "good"}>{k.tooClose ? "Too close to a source. Publishing is blocked." : "Wording is different enough from every source."}<br /><span className="soft">Longest matching run: {k.similarity.longestRun} words. Overlap: {k.similarity.overlapPct}%.</span></p>}
-            {k.tooClose && <><p><b>Passages that match a source</b></p><ul lang="hi">{(k.passages?.length ? k.passages : [k.similarity.passage]).map((t: string) => <li key={t}>{t} <button type="button" className="quiet" data-find={t} lang="en">Show in text</button></li>)}</ul></>}
+        <aside className="panel" aria-label="Before you publish">
+          <section className="ready"><h2 id="ready-line"></h2><ul className="plain" data-ready></ul></section>
+          <section>
+            <div className="field"><span className="label">Cover photo</span><div id="cover">{a.cover_id ? <img src={`/media/${a.cover_id}`} alt="" /> : null}</div><div className="acts"><button type="button" className="quiet" id="pick-cover">{a.cover_id ? "Change photo" : "Add a photo"}</button><button type="button" className="quiet" id="drop-cover" hidden={!a.cover_id}>Remove</button></div></div>
+            <Pick id="category" label="Section" lang="hi" value={a.category} options={cats.map((x) => [x.slug, x.name])} />
+          </section>
+          {items.length > 0 && <Box title="Sources and checks" open={k.tooClose || !heads} note={k.tooClose ? <span className="bad">Reword first</span> : doubts ? `${doubts} to check` : "All good"}>
+            {k.similarity && <p className={k.tooClose ? "bad" : "good"}>{k.tooClose ? "Too close to a source. It cannot be published until these passages are reworded." : "The wording is different enough from every source."}</p>}
+            {k.tooClose && <ul lang="hi">{(k.passages?.length ? k.passages : [k.similarity.passage]).map((t: string) => <li key={t}>{t} <button type="button" className="quiet" data-find={t} lang="en">Show in text</button></li>)}</ul>}
+            {!["published", "scheduled"].includes(a.status) && !k.cleared && hasAi() && <div id="reword-box" hidden={!k.tooClose}><button type="button" id="reword">Reword close passages</button><p className="soft">The AI rephrases only the passages that match a source, and keeps names, numbers and facts. It tries several times by itself, for up to four minutes. The old text stays under Older versions.</p></div>}
             {k.numbers?.length > 0 && <p className="warn">These numbers are in no report: {k.numbers.join(", ")}. Check each one.</p>}
             {extra.flags?.length > 0 && <p className="warn">Sensitive subject: {extra.flags.join(", ").replace(/_/g, " ")}.</p>}
             {extra.disagreements?.length > 0 && <><p><b>Reports disagree on</b></p><ul lang="hi">{extra.disagreements.map((d: string) => <li>{d}</li>)}</ul></>}
@@ -191,52 +207,62 @@ workspace.get("/workspace/edit/:id", async (c) => {
             {extra.unchecked && <p className="warn">The fact check did not run. Compare every fact with the reports.</p>}
             {k.releaseOverlapPct >= 30 && <p className="warn">{k.releaseOverlapPct}% of phrases match the government release. This is allowed, but reads like a copy.</p>}
             {extra.single?.length > 0 && <><p><b>{extra.singleUsed ? "Only one outlet reported these, so they may appear only as a media report's claim" : "Left out, only one outlet reported it"}</b></p><ul lang="hi">{extra.single.map((d: string) => <li>{d}</li>)}</ul></>}
-            {!["published", "scheduled"].includes(a.status) && !k.cleared && hasAi() && <div id="reword-box" hidden={!k.tooClose}><button type="button" id="reword">Reword close passages</button><p className="soft">The AI rephrases only the passages that match a source, and keeps names, numbers and facts. It tries several times by itself, for up to four minutes. The old text stays in History.</p></div>}
+            <p><b>Reports this story was made from</b></p>
+            <ul className="plain" lang="hi">{items.map((i) => <li><a href={i.url} target="_blank" rel="noopener noreferrer"><b>{i.outlet}</b> {i.title}</a></li>)}</ul>
+            {k.cleared && <p className="soft">The text of these reports has been deleted, so the checks are from before that. Open the links to compare.</p>}
+            {k.similarity && <p className="soft">Longest matching run: {k.similarity.longestRun} words. Overlap: {k.similarity.overlapPct}%.</p>}
             <button type="button" className="quiet" id="recheck">Save and check again</button>
             {a.origin === "ai" && ["draft", "review"].includes(a.status) && !k.cleared && <form method="post" action={`/workspace/edit/${a.id}/rewrite`}><button className="quiet" disabled={!hasAi()}>Write this story again</button><p className="soft">Reads every report again and makes a new draft, which can take a few minutes. This one moves to the archive.</p></form>}
-          </details>}
-          {k.tooClose && heads}
-          <details><summary>AI suggestions</summary>
-            {hasAi() ? <><p className="soft">Reads the text as it is now and suggests. Nothing changes until you press Use. The text goes to {usesClaude(await settings()) ? "Claude, made by Anthropic" : "Google Gemini, and on its free plan Google may use it"}, so leave out anything confidential.</p>
-              <div className="acts"><button type="button" className="quiet" data-assist="headlines">Headlines</button><button type="button" className="quiet" data-assist="search">Search text and tags</button><button type="button" className="quiet" data-assist="summary">Summary and key points</button></div>
-              <div id="assist" role="status"></div></> : <p className="soft">Available once an AI key is set on the server.</p>}
-          </details>
-          <details open={talk.length > 0}><summary>Team notes{talk.length > 0 && ` (${talk.length})`}</summary>
-            <p className="soft">Only staff who can open this article see these.</p>
-            <ul className="plain talk" id="notes">{talk.map((n) => <li key={n.id}><b>{n.name ?? "Former member"}</b> <span className="soft">{when(n.created_at)}</span><p lang="hi">{n.body}</p></li>)}</ul>
-            <div className="field"><label htmlFor="new-note">Add a note</label><textarea id="new-note" lang="hi" rows={2} maxLength={2000}></textarea></div><button type="button" className="quiet" id="add-note">Add note</button>
-          </details>
-          <details open><summary>Article</summary>
-            <Pick id="category" label="Section" lang="hi" value={a.category} options={cats.map((x) => [x.slug, x.name])} />
-            {editor && (a.origin === "ai" ? <p className="soft">Byline: the news desk. AI drafts do not carry a person's name.</p> : <Pick id="author" label="Byline" value={a.author_id} options={[["", "News desk"], ...people.map((x): [number, string] => [x.id, x.name])]} />)}
-            <Pick id="series" label="Series" lang="hi" value={a.series_id} options={[["", "None"], ...series.map((x): [number, string] => [x.id, x.title])]} />
-            <div className="field"><label htmlFor="tags">Tags, separated by commas</label><input id="tags" lang="hi" defaultValue={parseList(a.tags).join(", ")} /></div>
-            <div className="field"><label htmlFor="points">Key points, one per line</label><textarea id="points" lang="hi" rows={4} defaultValue={parseList(a.key_points).join("\n")} /></div>
-            <div className="field"><span className="label">Cover image</span><div id="cover">{a.cover_id ? <img src={`/media/${a.cover_id}`} alt="" /> : null}</div><button type="button" className="quiet" id="pick-cover">Choose cover</button> <button type="button" className="quiet" id="drop-cover" hidden={!a.cover_id}>Remove</button></div>
-            {editor && <><label className="toggle"><input type="checkbox" id="featured" defaultChecked={a.featured === 1} /><span>Lead story on the home page</span></label><label className="toggle"><input type="checkbox" id="no-ads" defaultChecked={!!a.no_ads} /><span>No ads on this article</span></label></>}
-          </details>
-          <details open><summary>Search engines</summary>
-            <div className="field"><label htmlFor="keyword">Main search phrase</label><input id="keyword" lang="hi" /><span className="soft">Used only for the checks below.</span></div>
+          </Box>}
+          {heads && <Box title="Headlines to choose from" open={!k.tooClose} note={Math.min(3, extra.headlines.length)}>
+            {extra.headlines.slice(0, 3).map((h: string, i: number) => <div className="idea" key={i}><span className="soft">{["Sharp and direct", "Angle", "For search"][i]}</span><p lang="hi">{h}</p><button type="button" className="quiet" data-headline={h}>Use this</button></div>)}
+          </Box>}
+          <Box title="AI suggestions" note={<span id="tips-n"></span>} open={!items.length && !heads && !talk.length}>
+            {hasAi() ? <>
+              <p className="soft" id="tips-line" role="status"></p>
+              <div id="tips"></div>
+              <div className="acts"><button type="button" className="quiet" id="tips-now">Look now</button><button type="button" id="tips-all" hidden>Fill all empty fields</button></div>
+              <label className="toggle"><input type="checkbox" id="tips-on" defaultChecked /><span>Suggest while I write<span className="soft">Nothing in the article changes until you press a button.</span></span></label>
+              <details><summary>Ask for something else</summary><div className="asks"><button type="button" className="quiet" data-assist="headlines">Suggest headlines</button><button type="button" className="quiet" data-assist="summary">Suggest a summary and key points</button><button type="button" className="quiet" data-assist="search">Suggest tags and Google text</button></div>
+              <div id="assist" role="status"></div></details>
+              <p className="soft">While this is on, or when you press a button here, the text goes to {usesClaude(await settings()) ? "Claude, made by Anthropic" : "Google Gemini, and on its free plan Google may use it"}, so leave out anything confidential.</p></> : <p className="soft">Available once an AI key is set on the server.</p>}
+          </Box>
+          <Box title="Key points and tags">
+            <div className="field"><label htmlFor="points">Key points, one per line</label><textarea id="points" lang="hi" rows={4} defaultValue={parseList(a.key_points).join("\n")} /><span className="soft">Shown in a box above the story.</span></div>
+            <div className="field"><label htmlFor="tags">Tags, separated by commas</label><input id="tags" lang="hi" defaultValue={parseList(a.tags).join(", ")} /><span className="soft">Readers press a tag to see more on the subject.</span></div>
+          </Box>
+          <Box title="How it looks on Google">
+            <div className="serp" lang="hi"><span id="s-url"></span><b id="s-title"></b><span id="s-desc"></span></div>
+            <p className="soft">Left empty, Google gets your headline and summary line.</p>
             <div className="field"><label htmlFor="seo-title">Search title <output id="n-title"></output></label><input id="seo-title" lang="hi" defaultValue={a.seo_title} /></div>
             <div className="field"><label htmlFor="seo-desc">Search description <output id="n-desc"></output></label><textarea id="seo-desc" lang="hi" rows={3} defaultValue={a.seo_description} /></div>
             <div className="field"><label htmlFor="slug">Address</label><input id="slug" defaultValue={PLACEHOLDER.test(a.slug) ? "" : a.slug} placeholder={a.slug} disabled={!!a.published_at} /><span className="soft">{a.published_at ? "Fixed after first publishing, so links keep working." : "Short English words joined by hyphens. Left empty, it is made from the headline."}</span></div>
-            <div className="serp" lang="hi"><span id="s-url"></span><b id="s-title"></b><span id="s-desc"></span></div>
+            <div className="field"><label htmlFor="keyword">What would people search for?</label><input id="keyword" lang="hi" /><span className="soft">Used only for the tips below.</span></div>
             <ul id="seo-checks" className="plain"></ul>
-          </details>
-          {editor && a.status !== "published" && <details><summary>Review options</summary>
-            <div className="field"><label htmlFor="at">Publish later (your device's time)</label><input id="at" type="datetime-local" /></div><button type="button" className="quiet" id="schedule">Schedule</button>
-            {a.origin === "human" && <><div className="field"><label htmlFor="note">Note to the writer</label><textarea id="note" rows={3}></textarea></div><button type="button" className="quiet" id="changes">Ask for changes</button></>}
-          </details>}
-          {editor && a.status === "published" && <details><summary>Corrections</summary>
-            <div className="field"><label htmlFor="correction">What was wrong and what changed (readers see this)</label><textarea id="correction" lang="hi" rows={3}></textarea></div><button type="button" className="quiet" id="add-correction">Add correction</button>
-            <hr /><button type="button" className="quiet" id="unpublish">Unpublish</button></details>}
-          {editor && a.status === "published" && <details><summary>Delete</summary><p className="soft">Takes the live article off the site and removes it with its history for good. The next page asks once more.</p><a className="button quiet danger" href={`/workspace/delete?id=${a.id}`}>Delete live article</a></details>}
-          {a.origin === "human" && <details><summary>Copy</summary><p className="soft">Starts a new draft with the same text. Handy for daily rates, scores and forecasts.</p><button type="button" className="quiet" id="copy">Copy to a new draft</button></details>}
-          {(editor || a.status === "draft") && a.status !== "published" && <details><summary>Delete</summary><p className="soft">Removes the article and its history for good.</p><button type="button" className="quiet danger" id="delete">Delete article</button></details>}
+          </Box>
+          <Box title={editor ? "Byline, series and ads" : "Series"}>
+            {editor && (a.origin === "ai" ? <p className="soft">Byline: the news desk. AI drafts do not carry a person's name.</p> : <Pick id="author" label="Byline" value={a.author_id} options={[["", "News desk"], ...people.map((x): [number, string] => [x.id, x.name])]} />)}
+            <Pick id="series" label="Series" lang="hi" value={a.series_id} options={[["", "None"], ...series.map((x): [number, string] => [x.id, x.title])]} />
+            {editor && <><label className="toggle"><input type="checkbox" id="featured" defaultChecked={a.featured === 1} /><span>Lead story on the home page</span></label><label className="toggle"><input type="checkbox" id="no-ads" defaultChecked={!!a.no_ads} /><span>No ads on this article</span></label></>}
+          </Box>
+          <Box title="Team notes" open={talk.length > 0 && !items.length && !heads} note={talk.length || undefined}>
+            <p className="soft">Readers never see these.</p>
+            <ul className="plain talk" id="notes">{talk.map((n) => <li key={n.id}><b>{n.name ?? "Former member"}</b> <span className="soft">{when(n.created_at)}</span><p lang="hi">{n.body}</p></li>)}</ul>
+            <div className="field"><label htmlFor="new-note">Add a note</label><textarea id="new-note" lang="hi" rows={2} maxLength={2000}></textarea></div><button type="button" className="quiet" id="add-note">Add note</button>
+          </Box>
+          {editor && live && <Box title="Correct a mistake"><div className="field"><label htmlFor="correction">What was wrong and what changed</label><textarea id="correction" lang="hi" rows={3}></textarea><span className="soft">Readers see this under the story. Fix the text itself too.</span></div><button type="button" className="quiet" id="add-correction">Add correction</button></Box>}
         </aside>
       </div>
-      <dialog id="d-preview" className="phone"><form method="dialog"><button className="quiet">Close</button></form><iframe title="Mobile preview"></iframe></dialog>
-      <dialog id="d-history"><form method="dialog"><h2>History</h2><button className="quiet">Close</button></form><div className="hist"><ul className="plain" id="versions"></ul><div id="v-body" lang="hi"><p className="soft">Choose a version to read it.</p></div></div></dialog>
+      {editor && !live && <dialog id="d-publish"><form method="dialog"><h2>Publish this article</h2><button className="quiet">Keep writing</button></form>
+        <div className="going"><div id="p-cover"></div><div><b id="p-title" lang="hi"></b><p className="soft" id="p-cat" lang="hi"></p></div></div>
+        <ul className="plain" data-ready></ul>
+        <p className="bad" id="p-err" role="alert"></p>
+        <button type="button" id="publish-now">Publish now</button>
+        <div className="field later"><label htmlFor="at">Or choose a time (this device's clock)</label><div><input id="at" type="datetime-local" /><button type="button" className="quiet" id="schedule">Schedule</button></div></div>
+        {a.origin === "human" && a.author_id !== u.id && <details><summary>Not ready? Send it back to the writer</summary><div className="field"><label htmlFor="note">What should change</label><textarea id="note" rows={3}></textarea></div><button type="button" className="quiet" id="changes">Ask for changes</button></details>}
+      </dialog>}
+      <dialog id="d-preview" className="phone"><form method="dialog"><h2>On a phone</h2><button className="quiet">Close</button></form><iframe title="Mobile preview"></iframe></dialog>
+      <dialog id="d-history"><form method="dialog"><h2>Older versions</h2><button className="quiet">Close</button></form><div className="hist"><ul className="plain" id="versions"></ul><div id="v-body" lang="hi"><p className="soft" lang="en">Choose a version to read it.</p></div></div></dialog>
       <dialog id="d-find"><form method="dialog"><h2>Add an “also read” link</h2><button className="quiet">Close</button></form><div className="field"><label htmlFor="find-q">Find a live article</label><input id="find-q" type="search" lang="hi" /></div><ul className="plain lines" id="find-list" lang="hi"></ul></dialog>
       <ImageDialog />
       <script src={asset("/js/editor.js")} defer></script>
@@ -330,6 +356,16 @@ workspace.post("/workspace/api/:id/:act", async (c) => {
   }
   if (act === "assist") {
     const kind = String(b.kind), text = { title: String(b.title ?? "").slice(0, 300), dek: String(b.dek ?? "").slice(0, 500), body: String(b.body ?? "").slice(0, 60000) };
+    if (kind === "all") {
+      const auto = b.auto === true, cats = await categories();
+      if (plain(text.body).length < 200) return no("Write at least 200 characters first, so there is something to go on.");
+      if (await limited(`advise${auto ? "-auto" : ""}:${u.id}`, 30, 3600e3)) return c.json({ error: "That is 30 looks in an hour. Suggestions come back later.", rest: true }, 429);
+      try { return c.json(await advise({ ...text, section: String(b.section ?? "") }, Array.isArray(b.want) ? b.want.map(String) : [], cats.map((x) => ({ slug: x.slug, name: x.name })), auto)); }
+      catch (e) {
+        if (!(e instanceof QuotaError)) return no("The AI could not read the article this time.");
+        return c.json({ error: /^Half/.test(e.message) ? "Suggestions have paused, because half of today's AI limit is used and the news agent needs the rest. You can still press Look now." : `The AI limit is used up for now, so suggestions have paused.${atLeast(u, "admin") ? " You can choose another AI under News agent." : ""}`, rest: true }, 429);
+      }
+    }
     if (!canAssist(kind)) return no("Unknown suggestion.", 400);
     if (plain(text.body).length < 200) return no("Write at least 200 characters first, so there is something to go on.");
     if (await limited(`assist:${u.id}`, 30, 3600e3)) return no("That is 30 suggestions in an hour. Try again later.");

@@ -95,6 +95,19 @@ test("AI suggestions come back clean and change nothing", async () => {
   assert.equal((await one("select seo_title from articles where id=?", n))!.seo_title, "");
   await setSetting("agent_daily_calls_facts", "1"); assert.match(((await (await ask({ kind: "headlines" })).json()) as any).error, /Daily limit/);
 });
+test("suggestions while writing are checked, leave the article alone and stop at half of the day's limit", async () => {
+  const n = await article("सुझाव दो", { author_id: id.writer }, { status: "draft" }), body = `<p>मंत्री ने कहा की 5 लाख लोग आए।</p>${text}`;
+  const ask = (d: object) => json("POST", `/workspace/api/${n}/assist`, { kind: "all", title: "सुझाव दो", dek: "", section: "desh", body, want: ["dek", "constructor"], ...d }, who.writer);
+  const fix = { find: "कहा की 5 लाख", replace: "कहा कि 5 लाख", why: "Spelling" }; await setSetting("agent_daily_calls_facts", "1000");
+  answer = { fixes: [fix, { find: "यह लेख में नहीं है", replace: "कुछ", why: "" }, { find: "लोग आए", replace: "7 लोग आए", why: "" }], review: ["<b>Name the source.</b>"], notes: [], title: "सुझाव दो", section: "nowhere", dek: "सार" };
+  const r = (await (await ask({})).json()) as any; assert.deepEqual(r.fixes, [fix]); assert.deepEqual(r.review, ["Name the source."]); assert.equal(r.title + r.section + r.slug, ""); assert.equal(r.dek, "सार");
+  const sent = JSON.parse(asked).generationConfig.responseSchema.properties; assert.ok(sent.dek && !sent.tags && !sent.seo_title);
+  assert.equal((await one("select dek from articles where id=?", n))!.dek, "");
+  assert.equal((await ask({ body: "<p>कम</p>" })).status, 422);
+  const used = Number((await one("select max(calls) c from ai_usage"))!.c); await setSetting("agent_daily_calls_facts", String(used * 2 - 1));
+  const over = await ask({ auto: true }); assert.equal(over.status, 429); assert.match(((await over.json()) as any).error, /half of today's AI limit/);
+  assert.equal((await ask({})).status, 200, "a pressed button may use the rest"); await setSetting("agent_daily_calls_facts", String(used)); assert.match(((await (await ask({})).json()) as any).error, /used up for now/);
+});
 test("only YouTube's player and clean tables pass the filter", () => {
   const good = '<iframe src="https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ" title="x"></iframe>'; assert.equal(cleanHtml(good), good);
   for (const src of ["https://evil.example/embed/dQw4w9WgXcQ", "javascript:alert(1)", "https://www.youtube-nocookie.com/embed/../x", "//www.youtube-nocookie.com/embed/dQw4w9WgXcQ"]) assert.equal(cleanHtml(`<iframe src="${src}"></iframe>`), "", src);
