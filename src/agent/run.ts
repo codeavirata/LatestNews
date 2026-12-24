@@ -66,6 +66,9 @@ async function makeDraft(clusterId: number, userId: number | null, instead = 0):
   const per: Record<string, number> = {};
   let items = (await clusterItemsOf(clusterId)).filter((i) => (per[i.outlet] = (per[i.outlet] ?? 0) + 1) <= 2).slice(0, 8);
   const leave = async (reason: string) => { if (!instead) await run("update clusters set status='thin', note=? where id=?", reason, clusterId); return { reason }; };
+  // Reports can grow too old between two cleanups. A rewrite of a draft may still use what is left.
+  if (!instead) items = items.filter((i) => Number(i.published_at) > now() - windowOf(s));
+  if (!items.length) return leave(`The news is more than ${s.agent_keep_hours} hours old.`);
   const tooFew = () => !items.some((i) => i.official && i.body) && (s.agent_sources === "official_only" || new Set(items.map((i) => i.outlet)).size < minOutlets(s));
   if (tooFew()) return leave("Too few outlets have reported this.");
 
@@ -126,7 +129,7 @@ async function makeDraft(clusterId: number, userId: number | null, instead = 0):
 /** The best stories that wait, best first. */
 async function pickStories(s: Record<string, string>, log: string[]): Promise<Row[]> {
   const sql = qualifies(s), args = sql.includes("?1") ? [minOutlets(s)] : [];
-  const rows = await all(`select c.id,c.title,c.outlets,${OFFICIAL} official from clusters c where c.status='new' and ${sql.replaceAll("?1", "?")} and c.updated_at>? order by official desc, c.outlets desc, c.updated_at desc limit 80`, ...args, now() - windowOf(s));
+  const rows = await all(`select c.id,c.title,c.outlets,${OFFICIAL} official from clusters c where c.status='new' and ${sql.replaceAll("?1", "?")} and exists(select 1 from items i where i.cluster_id=c.id and i.published_at>?) order by official desc, c.outlets desc, c.updated_at desc limit 80`, ...args, now() - windowOf(s));
   const most = Number(s.agent_drafts_per_run);
   if (rows.length <= 1) return rows.slice(0, most);
   let scores = new Map<number, number>();
@@ -159,13 +162,13 @@ export async function closeLostRuns() {
   await run("update agent_runs set finished_at=?,log=trim(log||char(10)||?,char(10)) where finished_at is null and id<>?", now(), "Cut off before it was done. The next run picks up what is left.", a?.id ?? 0);
 }
 
-/** Deletes what was collected from the sources once it is old enough. Articles and drafts stay, with the names and links of their sources. */
+/** Deletes what was collected from the sources once it is old enough, counted from when the source published it. Articles and drafts stay, with the names and links of their sources. */
 async function flush() {
-  const old = now() - Number((await settings()).agent_keep_hours) * 3600e3, unused = "fetched_at<? and (cluster_id is null or cluster_id not in (select id from clusters where article_id is not null))";
-  if (!(await one("select 1 from items where fetched_at<? and page_status<>? limit 1", old, CLEARED)) && !(await one(`select 1 from items where ${unused} limit 1`, old))) return;
-  await run(`insert or ignore into seen(url,at) select url,? from items where ${unused}`, now(), old);
-  await run(`delete from items where ${unused}`, old);
-  await run("update items set body='',summary='',images='[]',page_status=? where fetched_at<? and page_status<>?", CLEARED, old, CLEARED);
+  const old = now() - Number((await settings()).agent_keep_hours) * 3600e3, past = "(fetched_at<? or (published_at>0 and published_at<?))", unused = `${past} and (cluster_id is null or cluster_id not in (select id from clusters where article_id is not null))`;
+  if (!(await one(`select 1 from items where ${past} and page_status<>? limit 1`, old, old, CLEARED)) && !(await one(`select 1 from items where ${unused} limit 1`, old, old))) return;
+  await run(`insert or ignore into seen(url,at) select url,? from items where ${unused}`, now(), old, old);
+  await run(`delete from items where ${unused}`, old, old);
+  await run(`update items set body='',summary='',images='[]',page_status=? where ${past} and page_status<>?`, CLEARED, old, old, CLEARED);
   await run("delete from clusters where article_id is null and not exists(select 1 from items where cluster_id=clusters.id)");
   await run("update clusters set outlets=(select count(distinct outlet) from items where cluster_id=clusters.id) where article_id is null and outlets<>(select count(distinct outlet) from items where cluster_id=clusters.id)");
   await run("delete from seen where at<?", now() - 30 * 864e5);

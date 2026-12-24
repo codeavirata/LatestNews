@@ -132,3 +132,27 @@ test("deleting asks first, keeps live articles unless ticked, and respects who w
   assert.match(w.headers.get("location")!, /^\/workspace\/articles\?/); assert.ok(await gone(own)); assert.ok(!(await gone(sent)) && !(await gone(other)));
   assert.equal((await post("/workspace/delete", { id: String(sent), live: "1" })).status, 401, "signed out"); assert.ok(!(await gone(sent)));
 });
+test("only an admin can publish wording that is too close to a source, after reading the passages", async () => {
+  const { publishDue, blockers } = await import("../src/lib/content.ts"), { decide } = await import("../src/agent/auto.ts");
+  const copied = "नदी पर बने नए पुल का शनिवार को मुख्यमंत्री ने बड़ी भीड़ के सामने उद्घाटन किया", own = (n: number) => `<p>${"यह हमारा अपना लिखा वाक्य है जो कहीं और नहीं छपा। ".repeat(n)}</p>`;
+  const { id: feed } = await run("insert into feeds(outlet,url) values('दूसरी संस्था','https://f/anyway')"), { id: cl } = await run("insert into clusters(title,created_at,updated_at) values('पुल',?,?)", now(), now());
+  await run("insert into items(feed_id,outlet,url,title,body,published_at,fetched_at,cluster_id) values(?,'दूसरी संस्था','https://x/anyway','पुल',?,?,?,?)", feed, `${copied}।`, now(), now(), cl);
+  const n = await article("पुल चालू", { body: `<p>${copied}।</p>${own(8)}` }, { status: "review", origin: "ai", cluster_id: cl, published_at: null }), row = async () => (await one("select * from articles where id=?", n))!;
+  const go = async (d: object, w: string) => json("POST", `/workspace/api/${n}/publish`, { version: (await row()).version, ...d }, who[w]), page = await get(`/workspace/edit/${n}`, who.admin), v = (await row()).version;
+  assert.match(page, /id="publish-anyway"/); assert.ok(page.includes("दूसरी संस्था")); assert.ok(!(await get(`/workspace/edit/${n}`, who.editor)).includes('id="publish-anyway"'));
+  assert.equal((await go({}, "admin")).status, 422); assert.equal((await go({ anyway: true, seen: v }, "editor")).status, 403); assert.equal((await go({ anyway: true, seen: v - 1 }, "admin")).status, 409); assert.equal((await go({ anyway: true }, "admin")).status, 409);
+  // Nothing automatic gets past the check.
+  await setSetting("autopublish", "1"); assert.match(await decide(n), /too close/); await setSetting("autopublish", "0");
+  await run("update articles set status='scheduled',publish_at=? where id=?", now() - 1, n); await publishDue(); assert.notEqual((await row()).status, "published"); await run("update articles set status='review',publish_at=null where id=?", n);
+  // The other checks still count.
+  const title = (await row()).title; await run("update articles set title='' where id=?", n); assert.equal((await go({ anyway: true, seen: (await row()).version }, "admin")).status, 422); await run("update articles set title=? where id=?", title, n);
+  assert.equal((await go({ anyway: true, seen: (await row()).version }, "admin")).status, 200); assert.equal((await row()).status, "published");
+  const log = (await one("select * from audit where action='article.publish_anyway'"))!; assert.equal(log.user_id, id.admin); assert.equal(log.target, `article:${n}`); assert.match(log.detail, /दूसरी संस्था: \d+ words in a row/);
+  assert.match(await get(`/workspace/edit/${n}`, who.admin), /Test admin published it anyway/);
+  // A live edit may not bring it closer to the source.
+  const live = async (body: string) => json("PUT", `/workspace/api/${n}`, { version: (await row()).version, title, body, category: "desh", live: true }, who.editor);
+  assert.equal((await live(`<p>${copied}।</p>${own(9)}`)).status, 200); await run("update items set body=? where url='https://x/anyway'", `${copied}। उन्होंने गांव के लोगों से लंबी बातचीत भी की और आगे की योजना बताई।`);
+  assert.equal((await live(`<p>${copied}। उन्होंने गांव के लोगों से लंबी बातचीत भी की और आगे की योजना बताई।</p>${own(9)}`)).status, 422);
+  // Taken down, it is blocked again like any other.
+  await json("POST", `/workspace/api/${n}/unpublish`, {}, who.editor); assert.match((await blockers(n)).join(), /too close/);
+});

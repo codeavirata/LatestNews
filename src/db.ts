@@ -176,7 +176,7 @@ export const DEFAULTS: Record<string, string> = {
   contact_email: "", publisher_name: "", publisher_address: "", grievance_name: "", grievance_email: "",
   show_sources: "0", show_ai_label: "0", noindex: "0",
   ads_enabled: "0", ads_publisher: "", ads_slot_home: "", ads_slot_feed: "", ads_slot_article: "", ads_slot_end: "",
-  agent_enabled: "0", agent_interval_min: "60", agent_min_outlets: "2", agent_window_hours: "24", agent_keep_hours: "24", agent_drafts_per_run: "3",
+  agent_enabled: "0", agent_interval_min: "60", agent_min_outlets: "2", agent_window_hours: "20", agent_keep_hours: "20", agent_drafts_per_run: "3",
   agent_model_facts: "gemini-3.1-flash-lite", agent_model_write: "gemini-3.5-flash", agent_daily_calls: "20", agent_daily_calls_facts: "200",
   agent_ai: "claude", agent_claude_cents: "50",
   agent_sources: "official_first", agent_words: "650", agent_min_words: "250", agent_use_single: "1", agent_brief: EDITOR_BRIEF, photo_release: "1", photo_source: "1", photo_commons: "1", photo_subject: "1",
@@ -258,6 +258,10 @@ export async function migrate() {
   if ((await one("select value from settings where key='photo_round'"))?.value !== "3") {
     await run("update articles set photo_after=0 where cover_id is null and photo_after<9e15");
     await setSetting("photo_round", "3");
+  }
+  if (!(await one("select 1 from settings where key='hours_20'"))) {
+    // The owner wants only the latest news: 20 hours in place of a day.
+    await setSetting("agent_keep_hours", "20"); await setSetting("agent_window_hours", "20"); await setSetting("hours_20", "1");
   }
   const briefRound = (await one("select value from settings where key='owner_brief'"))?.value;
   if (briefRound === "2") {
