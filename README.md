@@ -64,12 +64,12 @@ Point `latestnews.naivebit.com` at the host with a DNS record, and set these on 
 
 ## The newsroom
 
-Staff land on the dashboard at `/workspace` after signing in, and `/admin` leads there too. What each person sees follows their role.
+Staff land on the dashboard at `/workspace` after signing in, and `/admin` leads there too. What each person sees follows their role. The bin beside an article, or Delete under several ticked ones, opens a page that asks first. Live articles are deleted only when their box is ticked there. Writers can delete their own drafts.
 
 | Role | Can do |
 | --- | --- |
 | Writer | Write, plan and send their own articles for review, upload photos, take open assignments |
-| Editor | All of that for every article, plus review, publish, schedule, bulk changes, home page order, the breaking line, series and tags |
+| Editor | All of that for every article, plus review, publish, schedule, delete, bulk changes, home page order, the breaking line, series and tags |
 | Admin | All of that, plus the news agent, analytics, sections, people, newsletter, ads, settings and backup |
 
 - The AI suggestions in the composer use the fact-finding model and count toward its daily limit. They send the open draft to Gemini, and nothing changes until someone presses Use.
