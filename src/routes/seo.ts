@@ -33,8 +33,8 @@ seo.get("/ads.txt", async (c) => {
 
 const LIVE = "from articles a join categories c on c.slug=a.category where a.status='published' and a.is_sample=0";
 seo.get("/sitemap.xml", async (c) => {
-  // General photos are left out, as they are from shared links: their label stands on the page only.
-  const rows = await all(`select a.slug,a.updated_at,(select id from media where id=a.cover_id and credit not like '${REPRESENTS}%') photo ${LIVE} order by a.published_at desc limit 45000`);
+  // General photos are left out, as they are from shared links: their label stands on the page only. Cloudflare allows no LIKE pattern this long.
+  const rows = await all(`select a.slug,a.updated_at,(select id from media where id=a.cover_id and instr(credit,'${REPRESENTS}')<>1) photo ${LIVE} order by a.published_at desc limit 45000`);
   const sections = await all(`select a.category slug,max(a.published_at) at ${LIVE} group by a.category`);
   const tags = await all(`select t.value tag,max(a.published_at) at from (select a.tags,a.published_at ${LIVE}) a, json_each(a.tags) t group by t.value having count(*)>=${TAG_MIN} order by count(*) desc limit 2000`);
   const desk = await all(`select 1 ${LIVE} and a.author_id is null limit 1`);
