@@ -138,6 +138,16 @@ export function similarity(draft: string, sources: { outlet: string; text: strin
   return worst;
 }
 
+/** Blanks out every five-word sequence of a text that also stands in one of the others. */
+export function withoutShared(text: string, others: string[]): string {
+  if (!others.length) return text;
+  const N = 5, grams = new Set<string>(), w = words(text), shared = new Set<number>();
+  for (const o of others) { const x = words(o); for (let i = 0; i + N <= x.length; i++) grams.add(x.slice(i, i + N).join(" ")); }
+  for (let i = 0; i + N <= w.length; i++) if (grams.has(w.slice(i, i + N).join(" "))) for (let j = i; j < i + N; j++) shared.add(j);
+  // A word that no article contains, so runs stop here.
+  return w.map((x, i) => (shared.has(i) ? "zzshared" : x)).join(" ");
+}
+
 /** Numbers in the draft that no source contains. A cheap catch for invented figures. */
 export function unsupportedNumbers(draft: string, sources: string[]): string[] {
   const have = new Set(sources.flatMap((s) => words(s).flatMap((w) => w.match(/\d+/g) ?? [])));

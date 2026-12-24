@@ -29,7 +29,7 @@ async function get(url: URL, accept: string) {
   await assertPublic(url);
   return fetch(url, { redirect: "manual", headers: { "user-agent": UA, accept, "accept-language": "hi,en;q=0.5" }, signal: AbortSignal.timeout(20_000) });
 }
-async function readText(res: Response): Promise<string> {
+async function readBytes(res: Response): Promise<Buffer> {
   const chunks: Uint8Array[] = [];
   let n = 0;
   for await (const c of res.body as any as AsyncIterable<Uint8Array>) {
@@ -37,7 +37,10 @@ async function readText(res: Response): Promise<string> {
     if (n > MAX_BYTES) throw new Error("The response is too large");
     chunks.push(c);
   }
-  const buf = Buffer.concat(chunks);
+  return Buffer.concat(chunks);
+}
+async function readText(res: Response): Promise<string> {
+  const buf = await readBytes(res);
   const cs = /charset=["']?([\w-]+)/i.exec(res.headers.get("content-type") ?? "")?.[1] ?? /encoding=["']([\w-]+)/i.exec(buf.subarray(0, 200).toString("latin1"))?.[1] ?? "utf-8";
   try { return new TextDecoder(cs).decode(buf); } catch { return buf.toString("utf8"); }
 }
@@ -88,8 +91,8 @@ async function assertAllowed(u: URL): Promise<void> {
   if (!robotsAllows(c.rules, u.pathname + u.search)) throw new Error(`robots.txt on ${u.host} does not allow this address`);
 }
 
-/** Fetches a page or feed, checking robots.txt at every redirect. */
-export async function politeFetch(url: string, accept = "*/*"): Promise<string> {
+/** Follows redirects, checking robots.txt at every step. */
+async function politeGet(url: string, accept: string): Promise<Response> {
   let u = new URL(url);
   for (let hop = 0; hop < 5; hop++) {
     await assertAllowed(u);
@@ -97,7 +100,16 @@ export async function politeFetch(url: string, accept = "*/*"): Promise<string> 
     const loc = res.headers.get("location");
     if (res.status >= 300 && res.status < 400 && loc) { u = new URL(loc, u); continue; }
     if (!res.ok) throw new Error(`${u.host} answered with status ${res.status}`);
-    return readText(res);
+    return res;
   }
   throw new Error("Too many redirects");
+}
+export const politeFetch = async (url: string, accept = "*/*"): Promise<string> => readText(await politeGet(url, accept));
+export const politeImage = async (url: string): Promise<Uint8Array> => new Uint8Array(await readBytes(await politeGet(url, "image/jpeg, image/png")));
+
+/** For a service's public API, which is made for programs. robots.txt covers its pages, not its API. */
+export async function apiJson(url: string): Promise<any> {
+  const res = await get(new URL(url), "application/json");
+  if (!res.ok) throw new Error(`${new URL(url).host} answered with status ${res.status}`);
+  return JSON.parse(await readText(res));
 }

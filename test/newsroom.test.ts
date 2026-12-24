@@ -93,7 +93,7 @@ test("AI suggestions come back clean and change nothing", async () => {
   assert.deepEqual(await (await ask({ kind: "search" })).json(), { seo_title: "शीर्षक", seo_description: "सार", slug: "my-new-slug", tags: ["एक"] }); assert.match(asked, /परीक्षण/);
   assert.equal((await ask({ kind: "search", body: "<p>कम</p>" })).status, 422); assert.equal((await ask({ kind: "constructor" })).status, 400);
   assert.equal((await one("select seo_title from articles where id=?", n))!.seo_title, "");
-  await setSetting("agent_daily_calls", "1"); assert.match(((await (await ask({ kind: "headlines" })).json()) as any).error, /Daily limit/);
+  await setSetting("agent_daily_calls_facts", "1"); assert.match(((await (await ask({ kind: "headlines" })).json()) as any).error, /Daily limit/);
 });
 test("only YouTube's player and clean tables pass the filter", () => {
   const good = '<iframe src="https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ" title="x"></iframe>'; assert.equal(cleanHtml(good), good);

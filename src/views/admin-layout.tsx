@@ -8,7 +8,7 @@ import { khabarTheme } from "../theme/khabar.js";
 import { asset } from "./layout.tsx";
 
 const NAV: [string, [string, string, "writer" | "editor" | "admin"][]][] = [
-  ["Newsroom", [["/workspace", "Dashboard", "writer"], ["/workspace/articles", "Articles", "writer"], ["/workspace/articles?status=review", "Review", "editor"], ["/workspace/planner", "Planner", "writer"], ["/workspace/home", "Home page", "editor"], ["/workspace/media", "Media", "writer"], ["/workspace/series", "Series", "editor"], ["/workspace/tags", "Tags", "editor"], ["/admin/agent", "News agent", "admin"]]],
+  ["Newsroom", [["/workspace", "Dashboard", "writer"], ["/workspace/articles", "Articles", "writer"], ["/workspace/articles?status=review", "Review", "editor"], ["/workspace/planner", "Planner", "writer"], ["/workspace/home", "Home page", "editor"], ["/workspace/media", "Media", "writer"], ["/workspace/series", "Series", "editor"], ["/workspace/tags", "Tags", "editor"], ["/admin/agent", "News agent", "admin"], ["/admin/autopublish", "Auto-publish", "admin"]]],
   ["Readers", [["/admin/analytics", "Analytics", "admin"], ["/admin/newsletter", "Newsletter", "admin"], ["/admin/messages", "Messages", "admin"], ["/admin/users", "Users", "admin"]]],
   ["Site", [["/admin/sections", "Sections", "admin"], ["/admin/ads", "Ads", "admin"], ["/admin/settings", "Settings", "admin"], ["/admin/audit", "Audit log", "admin"], ["/admin/email", "Email log", "admin"], ["/admin/backup", "Backup", "admin"]]],
 ];

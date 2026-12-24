@@ -10,10 +10,11 @@ import { dayKey, escapeHtml, parseList } from "../lib/text.ts";
 import { listModels, usedToday } from "../agent/gemini.ts";
 import { addSamples } from "../lib/samples.ts";
 import { fetchFeed } from "../agent/feeds.ts";
-import { agentRunning, draftCluster, runAgent } from "../agent/run.ts";
+import { EDITOR_BRIEF } from "../agent/brief.ts";
+import { agentRunning, draftCluster, SOURCES, startAgent } from "../agent/run.ts";
 import { Desk, Field, Toggle, when } from "../views/admin-layout.tsx";
 import { ReadsChart, readsPerDay } from "../views/chart.tsx";
-import { Pick } from "../views/form.tsx";
+import { Area, Pick } from "../views/form.tsx";
 import { Raw } from "../views/layout.tsx";
 import { page } from "../views/render.ts";
 import { body, go, notes, num } from "./helpers.ts";
@@ -87,40 +88,40 @@ admin.post("/admin/sections/:slug", async (c) => {
 
 /* ---------- news agent ---------- */
 const AGENT_FIELDS: [string, string, number, number, string?][] = [
-  ["agent_interval_min", "Minutes between runs", 15, 1440], ["agent_min_outlets", "Outlets needed before drafting", 2, 10, "Never below 2, so no draft rests on one outlet."],
+  ["agent_interval_min", "Minutes between runs", 15, 1440], ["agent_min_outlets", "Outlets needed when there is no government source", 2, 10, "Never below 2, so no draft rests on one outlet."],
   ["agent_drafts_per_run", "Most drafts in one run", 1, 20], ["agent_window_hours", "Use reports from the last hours", 6, 72],
-  ["agent_daily_calls", "Gemini calls a day, for each model", 1, 5000, "Each draft uses one call on each model. Set this to the daily limit shown in Google AI Studio."],
+  ["agent_daily_calls", "Writing calls a day", 1, 5000, "A story uses one, or two when the first version is too short. Set this to the writing model's daily limit in Google AI Studio."],
+  ["agent_daily_calls_facts", "Reading and checking calls a day", 1, 20000, "A story uses about three: reading, fact check and photo choice."], ["agent_words", "Words to aim for in a story", 300, 1800, "A story stays shorter when the sources say less."],
   ["similarity_run_words", "Block when this many words in a row match a source", 6, 15], ["similarity_overlap_pct", "Block when this % of phrases match one source", 5, 25],
 ];
 admin.get("/admin/agent", async (c) => {
   const s = await settings(), feeds = await all("select f.*,(select count(*) from items i where i.feed_id=f.id) items from feeds f order by outlet");
-  const stories = await all("select * from clusters where outlets>=2 and updated_at>? order by status='new' desc, outlets desc, updated_at desc limit 25", now() - 2 * 864e5);
+  const stories = await all("select c.*,exists(select 1 from items i join feeds f on f.id=i.feed_id where i.cluster_id=c.id and f.official=1) official from clusters c where (outlets>=2 or official) and updated_at>? order by status='new' desc, official desc, outlets desc, updated_at desc limit 40", now() - 2 * 864e5);
   const runs = await all("select * from agent_runs order by id desc limit 8"), autoCats = parseList(s.autopublish_categories);
   const used = [s.agent_model_facts, s.agent_model_write];
   return page(c, <Desk title="News agent" path="/admin/agent" user={me(c)} {...notes(c)} actions={<form method="post" action="/admin/agent/run"><button disabled={agentRunning()}>{agentRunning() ? "Running" : "Run now"}</button></form>}>
       {!config.geminiKey && <p className="msg">No Gemini key on the server yet. The agent can collect and group stories, but it cannot write drafts. Set GEMINI_API_KEY and restart.</p>}
-      <p>{s.agent_enabled === "1" ? `Runs every ${s.agent_interval_min} minutes.` : "Not running on a schedule."} Gemini calls today: {await usedToday(used[0])} of {s.agent_daily_calls} for finding facts, {await usedToday(used[1])} of {s.agent_daily_calls} for writing.</p>
-      <h2>Stories reported by several outlets</h2>
-      {stories.length ? <div className="scroll"><table><thead><tr><th>Story</th><th className="n">Outlets</th><th>State</th><th></th></tr></thead><tbody>{stories.map((x) => <tr>
-        <td lang="hi">{x.title}{x.note && <span className="soft" lang="en"> {x.note}</span>}</td><td className="n">{x.outlets}</td><td>{({ new: "Waiting", drafted: "Drafted", thin: "Left", dismissed: "Dismissed" } as any)[x.status]}</td>
+      <p>{s.agent_enabled === "1" ? `Runs every ${s.agent_interval_min} minutes.` : "Not running on a schedule."} Gemini calls today: {await usedToday(used[0])} of {s.agent_daily_calls_facts} for reading and checking, {await usedToday(used[1])} of {s.agent_daily_calls} for writing. Drafts {s.autopublish === "1" ? "can go out without an editor" : "wait for an editor"}: <a href="/admin/autopublish">auto-publish controls</a>.</p>
+      <h2>Stories</h2><p className="soft">Government releases, and events that several outlets reported.</p>
+      {stories.length ? <div className="scroll"><table><thead><tr><th>Story</th><th className="n">Sources</th><th>State</th><th></th></tr></thead><tbody>{stories.map((x) => <tr>
+        <td lang="hi">{x.title}{x.note && <span className="soft" lang="en"> {x.note}</span>}</td><td className="n">{x.outlets}{x.official ? <span className="chip">Government</span> : null}</td><td>{({ new: "Waiting", drafted: "Drafted", thin: "Left", dismissed: "Dismissed" } as any)[x.status]}</td>
         <td>{x.article_id ? <a href={`/workspace/edit/${x.article_id}`}>Open draft</a> : x.status !== "dismissed" && <form className="inline" method="post" action={`/admin/agent/story/${x.id}`}><button className="quiet" name="do" value="draft" disabled={!config.geminiKey}>Draft</button><button className="quiet" name="do" value="dismiss">Dismiss</button></form>}</td></tr>)}</tbody></table></div> : <p>No shared stories yet. Press Run now to read the feeds.</p>}
-      <h2>Outlets</h2>
-      <p className="soft">The agent reads RSS feeds and obeys each site's robots.txt. Turn on full pages only for outlets whose terms allow it. Pages marked as paid are always skipped.</p>
+      <h2>Sources</h2>
+      <p className="soft">The agent reads RSS feeds and obeys each site's robots.txt. Pages marked as paid are always skipped. It reads full pages so it can find every fact, and never copies an outlet's sentences or photos. Some outlets' terms do not allow this, so check them and choose Feed only where needed. Mark a source as government only if its site lets anyone reuse its text and photos: the agent trusts what it says without a second source.</p>
       <div className="scroll"><table><thead><tr><th>Outlet and feed</th><th>Last read</th><th className="n">Stories kept</th><th></th></tr></thead><tbody>{feeds.map((f) => <tr>
-        <td><b lang="hi">{f.outlet}</b><br /><span className="soft url">{f.url}</span>{f.last_error && <span className="bad">{f.last_error}</span>}</td><td>{when(f.last_ok_at)}</td><td className="n">{f.items}</td>
-        <td><form className="inline" method="post" action={`/admin/agent/feed/${f.id}`}><button className="quiet" name="do" value="test">Read now</button><button className="quiet" name="do" value="toggle">{f.enabled ? "Pause" : "Resume"}</button><button className="quiet" name="do" value="pages">{f.read_pages ? "Feed only" : "Read full pages"}</button><button className="quiet danger" name="do" value="delete">Remove</button></form></td></tr>)}</tbody></table></div>
-      <form className="card row" method="post" action="/admin/agent/feed"><Field label="Outlet name" name="outlet" required lang="hi" /><Field label="RSS address" name="url" type="url" required placeholder="https://" /><button>Add outlet</button></form>
+        <td><b lang="hi">{f.outlet}</b>{f.official ? <span className="chip">Government</span> : null}<br /><span className="soft url">{f.url}</span>{f.last_error && <span className="bad">{f.last_error}</span>}</td><td>{when(f.last_ok_at)}</td><td className="n">{f.items}</td>
+        <td><form className="inline" method="post" action={`/admin/agent/feed/${f.id}`}><button className="quiet" name="do" value="test">Read now</button><button className="quiet" name="do" value="toggle">{f.enabled ? "Pause" : "Resume"}</button>{!f.official && <button className="quiet" name="do" value="pages">{f.read_pages ? "Feed only" : "Read full pages"}</button>}<button className="quiet" name="do" value="official">{f.official ? "Not government" : "Mark as government"}</button><button className="quiet danger" name="do" value="delete">Remove</button></form></td></tr>)}</tbody></table></div>
+      <form className="card row" method="post" action="/admin/agent/feed"><Field label="Outlet name" name="outlet" required lang="hi" /><Field label="RSS address" name="url" type="url" required placeholder="https://" /><button>Add source</button></form>
       <h2>Settings</h2>
       <form className="card" method="post" action="/admin/agent/settings">
         <Toggle label="Run on a schedule" name="agent_enabled" on={s.agent_enabled === "1"} hint="Drafts go to Review. Nothing is published by this switch." />
+        <Area label="Editor's brief" name="agent_brief" value={s.agent_brief || EDITOR_BRIEF} rows={18} description="What Gemini is told about its job as editor of the site. Change it freely, in English or Hindi. Rules on accuracy, attribution and copying are added after it and cannot be removed here. Empty it to get the original back." />
+        <Pick label="Stories to write about" name="agent_sources" value={s.agent_sources} options={SOURCES.map(([k, l]) => [k, l])} />
+        <Toggle label="Use details that only one outlet reported" name="agent_use_single" on={s.agent_use_single === "1"} hint="They make stories fuller. The article says that a media report claims them." />
+        <Toggle label="Use photos from government releases" name="photo_release" on={s.photo_release === "1"} hint="The Press Information Bureau allows this when the source is named, so each photo carries a credit and a link." />
+        <Toggle label="Use government file photos from Wikimedia Commons" name="photo_commons" on={s.photo_commons === "1"} hint="Only photos under the Government Open Data License of India, labelled as file photos. Never used for crime, court or death stories." />
         <div className="cols">{AGENT_FIELDS.map(([k, l, min, max, hint]) => <Field label={l} name={k} type="number" min={min} max={max} value={s[k]} hint={hint} required />)}
           <Field label="Model that finds facts" name="agent_model_facts" value={s.agent_model_facts} required /><Field label="Model that writes" name="agent_model_write" value={s.agent_model_write} required /></div>
-        <fieldset><legend>Publish without review</legend>
-          <Toggle label="Let the agent publish some drafts by itself" name="autopublish" on={s.autopublish === "1"} hint="Off by default. Google's ad policy names automatically generated content without manual review as something it does not allow ads on, so this can cost the site its ads and search ranking." />
-          <p>Even when on, a draft waits for an editor if the subject is sensitive, the reports disagree, a number is unsupported, or the wording is too close to a source.</p>
-          <div className="cols"><Field label="Outlets needed" name="autopublish_min_outlets" type="number" min={3} max={10} value={s.autopublish_min_outlets} required /><Field label="Most in 24 hours" name="autopublish_daily" type="number" min={1} max={50} value={s.autopublish_daily} required /></div>
-          <p>Sections where it is allowed</p><div className="checks">{(await categories()).map((k) => <label className="toggle"><input type="checkbox" name="autopublish_categories" value={k.slug} defaultChecked={autoCats.includes(k.slug)} /><span lang="hi">{k.name}</span></label>)}</div>
-        </fieldset>
         <div className="acts"><button>Save agent settings</button> <button className="quiet" formAction="/admin/agent/models" formNoValidate>Test the Gemini key</button></div>
       </form>
       <h2>Recent runs</h2>
@@ -128,7 +129,7 @@ admin.get("/admin/agent", async (c) => {
     </Desk>,
   );
 });
-admin.post("/admin/agent/run", async (c) => { if (agentRunning()) return go(c, "/admin/agent", "", "The agent is already running."); background(() => runAgent("manual")); await audit(me(c).id, "agent.run"); return go(c, "/admin/agent", "The agent has started. Reload in a minute to see the result."); });
+admin.post("/admin/agent/run", async (c) => { if (agentRunning()) return go(c, "/admin/agent", "", "The agent is already running."); await startAgent("manual"); await audit(me(c).id, "agent.run"); return go(c, "/admin/agent", "The agent has started. Reload in a minute to see the result."); });
 admin.post("/admin/agent/models", async (c) => {
   try {
     const s = await settings(), list = await listModels(), missing = [s.agent_model_facts, s.agent_model_write].filter((m) => !list.includes(m));
@@ -138,22 +139,23 @@ admin.post("/admin/agent/models", async (c) => {
 admin.post("/admin/agent/settings", async (c) => {
   const b = await body(c), before = { ...(await settings()) }, changed: string[] = [];
   const put = async (k: string, v: string) => { if (before[k] !== v) { await setSetting(k, v); changed.push(`${k}: ${before[k]} → ${v}`); } };
-  for (const [k, l, min, max] of [...AGENT_FIELDS, ["autopublish_min_outlets", "Outlets needed", 3, 10], ["autopublish_daily", "Most in 24 hours", 1, 50]] as [string, string, number, number][]) {
+  for (const [k, l, min, max] of AGENT_FIELDS) {
     const v = Number(b.get(k)); if (!Number.isInteger(v) || v < min || v > max) return go(c, "/admin/agent", "", `"${l}" must be between ${min} and ${max}.`);
     await put(k, String(v));
   }
   for (const k of ["agent_model_facts", "agent_model_write"]) { if (!/^[\w.-]{3,80}$/.test(b.get(k))) return go(c, "/admin/agent", "", "Enter a valid model name."); await put(k, b.get(k)); }
-  for (const k of ["agent_enabled", "autopublish"]) await put(k, b.has(k) ? "1" : "0");
-  const ok = (await categories()).map((x) => x.slug);
-  await put("autopublish_categories", JSON.stringify(b.list("autopublish_categories").filter((x) => ok.includes(x))));
+  for (const k of ["agent_enabled", "agent_use_single", "photo_release", "photo_commons"]) await put(k, b.has(k) ? "1" : "0");
+  if (SOURCES.some(([k]) => k === b.get("agent_sources"))) await put("agent_sources", b.get("agent_sources"));
+  const brief = b.get("agent_brief", 8000).replace(/\r\n/g, "\n") || EDITOR_BRIEF;
+  if (before.agent_brief !== brief) { await setSetting("agent_brief", brief); changed.push("agent_brief changed"); }
   if (changed.length) await audit(me(c).id, "settings.agent", "", changed.join("; "));
   return go(c, "/admin/agent", "Agent settings saved.");
 });
 admin.post("/admin/agent/feed", async (c) => {
   const b = await body(c); let u: URL; try { u = new URL(b.get("url")); } catch { return go(c, "/admin/agent", "", "Enter the full RSS address."); }
   if (!/^https?:$/.test(u.protocol) || !b.get("outlet")) return go(c, "/admin/agent", "", "Enter a name and a web address.");
-  await run("insert or ignore into feeds(outlet,url) values(?,?)", b.get("outlet", 60), u.href); await audit(me(c).id, "feed.add", u.href);
-  return go(c, "/admin/agent", "Outlet added. Press Read now to test it.");
+  await run("insert or ignore into feeds(outlet,url,read_pages) values(?,?,1)", b.get("outlet", 60), u.href); await audit(me(c).id, "feed.add", u.href);
+  return go(c, "/admin/agent", "Source added. Press Read now to test it.");
 });
 admin.post("/admin/agent/feed/:id", async (c) => {
   const f = await one("select * from feeds where id=?", Number(c.req.param("id"))), act = (await body(c)).get("do"); if (!f) return go(c, "/admin/agent");
@@ -161,6 +163,7 @@ admin.post("/admin/agent/feed/:id", async (c) => {
   if (act === "test") { try { const r = await fetchFeed(f, Number((await settings()).agent_window_hours) * 3600e3); ok = `${f.outlet}: ${r.total} reports in the feed, ${r.added} new.`; } catch (e) { return go(c, "/admin/agent", "", `${f.outlet}: ${(e as any).cause?.message || (e as Error).message}`); } }
   if (act === "toggle") await run("update feeds set enabled=1-enabled where id=?", f.id);
   if (act === "pages") await run("update feeds set read_pages=1-read_pages where id=?", f.id);
+  if (act === "official") await run("update feeds set official=1-official where id=?", f.id);
   if (act === "delete") { await run("delete from items where feed_id=? and (cluster_id is null or cluster_id not in (select id from clusters where article_id is not null))", f.id);
     if (await one("select 1 from items where feed_id=?", f.id)) { await run("update feeds set enabled=0 where id=?", f.id); return go(c, "/admin/agent", "", "Some drafts still rely on this outlet's reports, so it was paused instead. Remove it after two weeks."); }
     await run("delete from feeds where id=?", f.id); ok = "Outlet removed."; }
@@ -322,7 +325,7 @@ admin.get("/admin/email", async (c) => {
   const rows = await all("select * from outbox order by id desc limit 200");
   return page(c, <Desk title="Email log" path="/admin/email" user={me(c)}>{!emailReady() && <p className="msg">Email is not set up. Messages are listed here but not sent. Sign-in codes appear in the server log.</p>}<div className="scroll"><table><thead><tr><th>When</th><th>To</th><th>Subject</th><th>Result</th></tr></thead><tbody>{rows.map((r) => <tr><td>{when(r.created_at)}</td><td>{r.to_email}</td><td lang="hi">{r.subject}</td><td>{({ sent: "Sent", failed: "Failed", not_sent: "Not sent" } as any)[r.status]} <span className="bad">{r.error}</span></td></tr>)}</tbody></table></div></Desk>);
 });
-export const BACKUP_TABLES = ["settings", "categories", "users", "series", "media", "articles", "versions", "corrections", "notes", "assignments", "bookmarks", "subscribers", "newsletters", "messages", "views", "page_views", "audit", "feeds"];
+export const BACKUP_TABLES = ["settings", "categories", "users", "series", "media", "articles", "versions", "corrections", "notes", "assignments", "bookmarks", "subscribers", "newsletters", "messages", "views", "page_views", "audit", "feeds", "auto_decisions"];
 admin.get("/admin/backup", async (c) => page(c, <Desk title="Backup" path="/admin/backup" user={me(c)}>
     <div className="card"><h2>Full backup</h2><p>Articles with history, images, users, readers, settings and logs in one JSON file. Passwords and sign-ins are left out, so staff reset their passwords after a restore.</p><p className="soft">The file contains email addresses. Keep it private.</p><a className="button" href="/admin/backup/full.json">Download backup</a></div>
     <div className="card"><h2>Articles only</h2><p>A spreadsheet of every article with its text.</p><a className="button quiet" href="/admin/backup/articles.csv">Download articles as CSV</a></div>

@@ -65,15 +65,57 @@ export function extractArticle(html: string): { text: string; paywalled: boolean
   return { text: body.slice(0, 8000), paywalled };
 }
 
-/** Reads the pages behind a story, only for outlets where an admin turned this on. */
-export async function readPages(clusterId: number) {
-  const items = await all("select i.id,i.url from items i join feeds f on f.id=i.feed_id where i.cluster_id=? and f.read_pages=1 and i.page_status='' order by i.published_at desc limit 5", clusterId);
-  for (const i of items) {
-    let status = "read", text = "";
-    try {
-      const r = extractArticle(await politeFetch(i.url, "text/html"));
-      text = r.text; status = r.paywalled ? "paid, skipped" : text ? "read" : "no text found";
-    } catch (e) { status = (e as Error).message.slice(0, 200); }
-    await run("update items set body=?,page_status=? where id=?", text, status, i.id);
+export interface PageImage { url: string; alt: string }
+export interface Release { text: string; images: PageImage[]; published: number | null }
+
+const IST = 5.5 * 3600e3, MONTHS = "JAN FEB MAR APR MAY JUN JUL AUG SEP OCT NOV DEC".split(" ");
+/**
+ * A government page. On a Press Information Bureau release the text stands between the line with its date and the line with its ID,
+ * and its own pictures lie in one folder, apart from the banners around it.
+ */
+export function extractRelease(html: string, url: string): Release {
+  const from = /(?:प्रविष्टि तिथि|Posted On)\s*:/i.exec(html);
+  const rest = from ? html.slice(from.index) : "", end = /\((?:रिली[^<\s]{1,3}\s*आईडी|Release ID)/i.exec(rest);
+  if (!from || !end) return { text: extractArticle(html).text, images: [], published: null };
+  const part = rest.slice(0, end.index);
+  const d = /(\d{1,2})\s+([A-Z]{3})[A-Z]*\s+(\d{4})\s+(\d{1,2}):(\d{2})\s*([AP]M)/i.exec(plain(part)), month = d ? MONTHS.indexOf(d[2].toUpperCase()) : -1;
+  const published = d && month >= 0 ? Date.UTC(+d[3], month, +d[1], (+d[4] % 12) + (/pm/i.test(d[6]) ? 12 : 0), +d[5]) - IST : null;
+  const images: PageImage[] = [];
+  for (const m of part.matchAll(/<img\b[^>]*>/gi)) {
+    const at = (n: string) => decodeEntities(new RegExp(`\\b${n}\\s*=\\s*["']([^"']*)`, "i").exec(m[0])?.[1] ?? "");
+    let src: URL; try { src = new URL(at("src"), url); } catch { continue; }
+    if (/\/WriteReadData\/userfiles\//i.test(src.pathname) && !images.some((i) => i.url === src.href)) images.push({ url: src.href, alt: /press release/i.test(at("alt")) ? "" : at("alt") });
   }
+  const lines = plain(part).split("\n").slice(1);
+  // The release ends with stars and the initials of the people who typed it.
+  const stars = lines.findLastIndex((l) => /^[*\s]{3,}$/.test(l));
+  return { text: (stars > 0 ? lines.slice(0, stars) : lines).filter((l) => !/^by PIB/i.test(l)).join("\n").slice(0, 14000), images: images.slice(0, 12), published };
+}
+
+/** Free Cloudflare plans allow 50 requests in one go, so a run reads its pages in small groups. */
+export const PAGES_AT_ONCE = 15;
+/** Reads new government releases in full. Their feed holds only titles, too little to match them with other reports. Returns how many it tried. */
+export async function readReleases(): Promise<number> {
+  const items = await all("select i.id,i.url,i.summary,i.published_at from items i join feeds f on f.id=i.feed_id where f.official=1 and f.enabled=1 and i.page_status='' and i.cluster_id is null order by i.id desc limit ?", PAGES_AT_ONCE);
+  for (const i of items) await readItem({ ...i, official: 1 });
+  return items.length;
+}
+async function readItem(i: Row) {
+  let status = "read", text = "", images: PageImage[] = [], summary = i.summary, published = i.published_at;
+  try {
+    const html = await politeFetch(i.url, "text/html");
+    if (i.official) {
+      const r = extractRelease(html, i.url);
+      ({ text, images } = r); summary ||= text.slice(0, 1500); published = r.published ? Math.min(r.published, now()) : published;
+      if (!text) status = "no text found";
+    } else {
+      const r = extractArticle(html);
+      text = r.text; status = r.paywalled ? "paid, skipped" : text ? "read" : "no text found";
+    }
+  } catch (e) { status = (e as Error).message.slice(0, 200); }
+  await run("update items set body=?,page_status=?,images=?,summary=?,published_at=? where id=?", text, status, JSON.stringify(images), summary, published, i.id);
+}
+/** Reads the pages behind a story, for outlets where this is turned on. */
+export async function readPages(clusterId: number) {
+  for (const i of await all("select i.*,f.official from items i join feeds f on f.id=i.feed_id where i.cluster_id=? and (f.read_pages=1 or f.official=1) and i.page_status='' order by f.official desc, i.published_at desc limit 8", clusterId)) await readItem(i);
 }
