@@ -26,9 +26,16 @@ const drafts = new Set<{ at: number }>();
 const drafting = () => [...drafts].some((d) => d.at > now() - 15 * 60e3);
 const inWork = async <T,>(job: () => Promise<T>): Promise<T> => { const d = { at: now() }; drafts.add(d); try { return await job(); } finally { drafts.delete(d); } };
 /** Runs a draft or a rewrite without keeping the page waiting: it can take minutes, and leaving the page must not cut it off. */
-export function later(job: () => Promise<{ id?: number; reason?: string }>, failed: (why: string) => Promise<unknown>) {
-  background(async () => { try { const r = await job(); if (!r.id) await failed(r.reason ?? "Nothing was written."); } catch (e) { await failed((e as Error).message); } });
+export function later(key: string, job: () => Promise<{ id?: number; reason?: string }>, failed: (why: string) => Promise<unknown>): boolean {
+  // Pressing the button again while the story waits its turn does not write it twice.
+  if ((waiting.get(key) ?? 0) > now() - LOST) return false;
+  waiting.set(key, now());
+  background(async () => { try { const r = await job(); if (!r.id) await failed(r.reason ?? "Nothing was written."); } catch (e) { await failed((e as Error).message); } finally { waiting.delete(key); } });
+  return true;
 }
+const waiting = new Map<string, number>();
+/** Cloudflare ends a job after 15 minutes. One that has been silent for longer is dead. */
+const LOST = 16 * 60e3;
 /** Turns one story into a draft for review. Returns the article id, or a reason it was left. */
 export async function draftCluster(clusterId: number, userId: number | null = null) {
   return inWork(() => makeDraft(clusterId, userId));
@@ -129,8 +136,26 @@ async function pickStories(s: Record<string, string>, log: string[]): Promise<Ro
   return good.sort((a, b) => rank(b) - rank(a)).slice(0, most);
 }
 
-let running = false;
-export const agentRunning = () => running;
+interface Active { id: number; since: number; at: number; doing: string; left: number }
+/** The run in progress. `at` is when its present step began. */
+let active: Active | null = null;
+export const agentNow = (): Active | null => (active && now() - active.at < LOST ? active : null);
+export const agentRunning = () => !!agentNow();
+/** Ends the run at once. The story being written at that moment is still kept, as a draft for review. */
+export async function stopAgent(): Promise<boolean> {
+  const a = agentNow();
+  if (!a) return false;
+  active = null;
+  await run("update agent_runs set finished_at=?,log=trim(log||char(10)||?,char(10)) where id=?", now(), STOPPED, a.id);
+  return true;
+}
+const STOPPED = "Stopped by an editor.";
+/** Closes runs that died, for example because the site was updated in the middle of one. */
+export async function closeLostRuns() {
+  const a = agentNow();
+  if (!a) active = null;
+  await run("update agent_runs set finished_at=?,log=trim(log||char(10)||?,char(10)) where finished_at is null and id<>?", now(), "Cut off before it was done. The next run picks up what is left.", a?.id ?? 0);
+}
 
 /** Deletes what was collected from the sources once it is old enough. Articles and drafts stay, with the names and links of their sources. */
 async function flush() {
@@ -144,17 +169,19 @@ async function flush() {
   await run("delete from seen where at<?", now() - 30 * 864e5);
 }
 /** Runs every few minutes, but never while the agent is reading. */
-export async function flushFetched() { if (!running && !drafting()) await flush(); }
+export async function flushFetched() { if (!agentRunning() && !drafting()) await flush(); }
 
 /**
  * One run, cut into steps. Cloudflare's free plan allows 50 requests to other sites in one go, and a run needs more,
  * so `startAgent` gives each step a go of its own. Resolves to false once the run has ended.
  */
 async function begin(trigger: string): Promise<{ id: number; step: () => Promise<boolean> } | null> {
-  if (running) return null;
-  running = true;
+  if (agentRunning()) return null;
+  // Taken before the first wait, so that two presses cannot start two runs.
+  const me: Active = (active = { id: 0, since: now(), at: now(), doing: "Collecting news from the sources", left: 0 });
   const log: string[] = [], n = { fetched: 0, fresh: 0, drafted: 0, published: 0 };
   const { id } = await run("insert into agent_runs(started_at,trigger) values(?,?)", now(), trigger);
+  me.id = id;
   const save = (end: number | null) => run("update agent_runs set finished_at=?,fetched=?,new_items=?,drafted=?,published=?,log=? where id=?", end, n.fetched, n.fresh, n.drafted, n.published, log.join("\n").slice(0, 8000), id);
   const s = await aiSettings(), windowMs = windowOf(s);
 
@@ -176,6 +203,7 @@ async function begin(trigger: string): Promise<{ id: number; step: () => Promise
     todo.push(choose);
   };
   const choose = async () => {
+    me.doing = "Grouping reports and choosing stories";
     if (await clusterItems(windowMs)) {
       try { const joined = await mergeStories(s.agent_model_facts, Number(s.agent_daily_calls_facts), windowMs); if (joined) log.push(`${joined} ${joined === 1 ? "story" : "stories"} joined with another on the same event.`); }
       catch (e) { log.push(`Stories were grouped by their words only: ${(e as Error).message}`); }
@@ -185,14 +213,15 @@ async function begin(trigger: string): Promise<{ id: number; step: () => Promise
       const c = (await one("select count(*) n, coalesce(sum(outlets>=?),0) shared, coalesce(sum(status='drafted'),0) drafted, coalesce(sum(status='thin'),0) thin from clusters where updated_at>?", minOutlets(s), now() - windowMs))!;
       log.push(`No new story qualifies yet. Of ${c.n} stories, ${c.shared} were reported by ${minOutlets(s)} or more outlets, ${c.drafted} already have a draft and ${c.thin} had too little in them.`);
     }
-    for (const p of picks) todo.push(() => draft(p));
+    picks.forEach((p, i) => todo.push(() => { me.doing = `Writing: ${p.title}`; me.left = picks.length - i - 1; return draft(p); }));
   };
   const draft = async (p: Row) => {
     try {
       const r = await draftCluster(p.id);
       if (!r.id) return void log.push(`Left: ${p.title}. ${r.reason}`);
       n.drafted++;
-      const auto = await decide(r.id);
+      // After a stop nothing more goes out by itself: the draft waits in Review.
+      const auto = active === me ? await decide(r.id) : "";
       if (auto === "published") n.published++;
       log.push(`Drafted: ${p.title} (${[r.note, auto].filter(Boolean).join("; ")})`);
     } catch (e) {
@@ -206,12 +235,14 @@ async function begin(trigger: string): Promise<{ id: number; step: () => Promise
   };
   const todo: (() => Promise<unknown>)[] = [() => feeds()];
   return { id, step: async () => {
+    if (active !== me) return false;
+    me.at = now();
     try {
       await todo.shift()!();
-      if (todo.length) { await save(null); return true; }
-      await tidy();
+      if (active === me && todo.length) { await save(null); return true; }
+      if (active === me) await tidy();
     } catch (e) { log.push(`Stopped: ${(e as Error).message}`); }
-    running = false;
+    if (active === me) active = null; else log.push(STOPPED);
     await save(now());
     return false;
   } };

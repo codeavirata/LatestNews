@@ -9,7 +9,7 @@ import { act, decideAgain, nextSlot, publishQueued, reasonsToHold, takeDown } fr
 import { extractRelease } from "../src/agent/feeds.ts";
 import { searchCommons } from "../src/agent/photos.ts";
 import { rewordArticle } from "../src/agent/reword.ts";
-import { redraft, runAgent } from "../src/agent/run.ts";
+import { agentNow, agentRunning, closeLostRuns, later, redraft, runAgent, startAgent, stopAgent } from "../src/agent/run.ts";
 import { withoutShared } from "../src/lib/text.ts";
 import { mergeStories } from "../src/agent/cluster.ts";
 import { tick } from "../src/scheduler.ts";
@@ -200,4 +200,21 @@ test("the daily limit stops calls to Gemini", async () => {
   await setSetting("agent_daily_calls", "1"); await setSetting("agent_daily_calls_facts", "1"); await setSetting("autopublish", "0"); const n = seen.length;
   const c = (await one("select cluster_id from articles where origin='ai' and title like '%पुल%' order by (select count(*) from items i where i.cluster_id=articles.cluster_id) desc"))!.cluster_id; await run("delete from articles where cluster_id=?", c); await run("update clusters set status='new',article_id=null where id=?", c);
   await runAgent("test"); assert.equal(seen.length, n); assert.match((await one("select log from agent_runs order by id desc"))!.log, /Daily limit/);
+});
+test("a run can be stopped, shows what it does, and one that died does not block the next", async () => {
+  await setSetting("agent_daily_calls", "500"); await setSetting("agent_daily_calls_facts", "500");
+  assert.equal(await stopAgent(), false);
+  assert.equal(await startAgent("test"), true); assert.equal(await startAgent("test"), false); assert.match(agentNow()!.doing, /Collecting/);
+  const id = agentNow()!.id; assert.equal(await stopAgent(), true); assert.equal(agentRunning(), false);
+  await new Promise((r) => setTimeout(r, 300));
+  const stopped = (await one("select * from agent_runs where id=?", id))!; assert.ok(stopped.finished_at); assert.match(stopped.log, /Stopped by an editor/); assert.equal(stopped.drafted, 0);
+  // A step that never comes back counts as dead after 16 minutes.
+  assert.equal(await startAgent("test"), true); const dead = agentNow()!, real = Date.now;
+  Date.now = () => real() + 17 * 60e3; try { assert.equal(agentRunning(), false); await closeLostRuns(); assert.match((await one("select log from agent_runs where id=?", dead.id))!.log, /Cut off/); } finally { Date.now = real; }
+  await new Promise((r) => setTimeout(r, 500));
+});
+test("a story asked for twice is written once", async () => {
+  let n = 0; const job = async () => { n++; await new Promise((r) => setTimeout(r, 20)); return { id: 1 }; };
+  assert.equal(later("story:1", job, async () => {}), true); assert.equal(later("story:1", job, async () => {}), false); assert.equal(later("story:2", job, async () => {}), true);
+  await new Promise((r) => setTimeout(r, 60)); assert.equal(n, 2); assert.equal(later("story:1", job, async () => {}), true); await new Promise((r) => setTimeout(r, 40));
 });
