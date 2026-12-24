@@ -64,7 +64,7 @@ pub.get("/", async (c) => {
 /** The home page before the first story: what the site will cover, instead of a blank page. */
 const Opening = ({ cats, s }: { cats: Row[]; s: Record<string, string> }) => <>
   <section className="opening">
-    <div><H level={2}>{s.tagline}</H><p>{s.site_name} पर ख़बरें जल्द शुरू हो रही हैं। हर ख़बर में ज़रूरी तथ्य पहले, आसान हिंदी में।</p><p><a href="/editorial-policy">हम ख़बरें कैसे तैयार करते हैं</a></p></div>
+    <div><H level={2}>{s.tagline}</H><p>{s.site_name} पर ख़बरें जल्द शुरू हो रही हैं। हर ख़बर में ज़रूरी तथ्य पहले, आसान हिंदी में।</p><p><a href="/editorial-policy">संपादकीय नीति</a></p></div>
     {emailReady() && <div className="opening-mail"><H level={3}>पहली ख़बर ईमेल पर पाएं</H><NewsletterForm /></div>}
   </section>
   <Unit title="यहां क्या पढ़ेंगे"><Topics cats={cats} /></Unit>
@@ -127,7 +127,7 @@ pub.get("/series/:slug", async (c) => {
 });
 pub.get("/author/:slug", async (c) => {
   const slug = c.req.param("slug"), s = await settings();
-  if (slug === "desk") return listing(c, { base: "/author/desk", title: s.desk_name, intro: `${s.site_name} की डेस्क। ख़बरें कैसे तैयार होती हैं, यह संपादकीय नीति में लिखा है।`, where: "a.author_id is null", extra: <Button label="संपादकीय नीति पढ़ें" href="/editorial-policy" /> });
+  if (slug === "desk") return listing(c, { base: "/author/desk", title: s.desk_name, intro: `${s.site_name} की डेस्क। हमारे काम के नियम संपादकीय नीति में लिखे हैं।`, where: "a.author_id is null", extra: <Button label="संपादकीय नीति पढ़ें" href="/editorial-policy" /> });
   const u = await one("select id,name,slug,bio from users where slug=? and role<>'reader'", slug);
   return u && (await countPublished("a.author_id=?", [u.id])) ? listing(c, { base: `/author/${u.slug}`, title: u.name, intro: u.bio, where: "a.author_id=?", args: [u.id], jsonLd: [person(u)] }) : c.notFound();
 });
@@ -194,7 +194,7 @@ export async function articlePage(c: Context<Env>, a: Row, preview = false) {
           : drawn.stock ? <figure><Cover a={drawn} eager /><figcaption>प्रतीकात्मक तस्वीर। {drawn.stock.author}, <a href={drawn.stock.license_url} rel="license noopener">{drawn.stock.license}</a></figcaption></figure> : null}
         <div className="read">
           {a.is_sample ? <Banner status="info" title="यह साइट दिखाने के लिए रखा गया नमूना लेख है।" /> : null}
-          {s.show_ai_label === "1" && a.origin === "ai" && <Banner status="info" title="यह ख़बर AI की मदद से तैयार की गई है।" description={<a href="/editorial-policy">हम AI का इस्तेमाल कैसे करते हैं</a>} />}
+          {s.show_ai_label === "1" && a.origin === "ai" && <Banner status="info" title="यह ख़बर AI की मदद से तैयार की गई है।" />}
           {points.length > 0 && <section className="points"><Heading>मुख्य बातें</Heading><ul>{points.map((p) => <li key={p}>{p}</li>)}</ul></section>}
           <Raw className="body" html={a.body.slice(0, cut)} />
           {ads && cut < a.body.length && <Ad slot="article" user={user} />}
@@ -202,7 +202,7 @@ export async function articlePage(c: Context<Env>, a: Row, preview = false) {
           {corrections.length > 0 && <section className="note" id="corrections"><H level={2}>भूल सुधार</H>{corrections.map((x, i) => <p key={i}>{dateTimeHi(x.created_at)}: {x.note}</p>)}</section>}
           {outlets.length > 0 && <p className="small">इन संस्थानों की रिपोर्टों के तथ्यों पर आधारित: {outlets.map((o, i) => <Fragment key={o.outlet}>{i > 0 && ", "}<a href={o.url} rel="noopener nofollow">{o.outlet}</a></Fragment>)}</p>}
           {tags.length > 0 && <div className="tags">{tags.map((t) => <Token key={t} size="lg" label={t} href={`/tag/${encodeURIComponent(t)}`} />)}</div>}
-          <p className="small after">{reviewer && <span>संपादन: {reviewer.name}</span>}<a href="/editorial-policy">हम ख़बरें कैसे तैयार करते हैं</a><a href={`/contact?topic=correction&about=${encodeURIComponent(a.slug)}`}>ग़लती दिखी? हमें बताएं</a></p>
+          <p className="small after">{reviewer && <span>संपादन: {reviewer.name}</span>}<a href="/editorial-policy">संपादकीय नीति</a><a href={`/contact?topic=correction&about=${encodeURIComponent(a.slug)}`}>ग़लती दिखी? हमें बताएं</a></p>
           {inSeries.length > 0 && <section className="in-series"><H level={2}><a href={`/series/${a.series_slug}`}>सीरीज़: {a.series_title}</a></H>{inSeries.map((x) => <Card key={x.id} a={x} size="text" />)}</section>}
         </div>
       </article>
@@ -327,28 +327,26 @@ pub.get("/corrections", async (c) => {
 const INFO: Record<string, { title: string; body: (s: Record<string, string>) => any }> = {
   about: { title: "हमारे बारे में", body: (s) => <>
     <p>{s.site_name} हिंदी की समाचार वेबसाइट है। हम देश, दुनिया, राजनीति, कारोबार, खेल, मनोरंजन, टेक, शिक्षा और सेहत की ख़बरें आसान भाषा में देते हैं।</p>
-    <h2>हम क्या करते हैं</h2><p>एक ही घटना पर कई जगह छपी जानकारी को मिलाकर देखते हैं और ज़रूरी तथ्य एक जगह, साफ़ हिंदी में रखते हैं। इसमें AI की मदद ली जाती है। पूरा तरीका <a href="/editorial-policy">संपादकीय नीति</a> में लिखा है।</p>
+    <h2>हम क्या करते हैं</h2><p>एक ही घटना पर कई जगह छपी जानकारी को मिलाकर देखते हैं और ज़रूरी तथ्य एक जगह, साफ़ हिंदी में रखते हैं। हमारे काम के नियम <a href="/editorial-policy">संपादकीय नीति</a> में लिखे हैं।</p>
     {s.publisher_name && <><h2>प्रकाशक</h2><p>{s.publisher_name}{s.publisher_address && <><br />{s.publisher_address}</>}</p></>}
     <h2>संपर्क</h2><p>सुझाव, शिकायत या सुधार के लिए <a href="/contact">हमें लिखें</a>।</p></> },
   "editorial-policy": { title: "संपादकीय नीति", body: (s) => <>
-    <h2>ख़बर कैसे बनती है</h2>
-    <p>हमारी कई ख़बरें AI की मदद से तैयार होती हैं। सॉफ़्टवेयर अलग-अलग समाचार संस्थानों की सार्वजनिक फ़ीड पढ़ता है और एक ही घटना की रिपोर्टों को साथ रखता है। AI उनमें से वे तथ्य चुनता है जो एक से ज़्यादा संस्थानों ने बताए हैं और उनके आधार पर नया मसौदा लिखता है।</p>
-    <p>ऐसी ख़बरें {s.desk_name} के नाम से छपती हैं। इनमें घटनास्थल से हमारी अपनी रिपोर्टिंग नहीं होती। किसी पत्रकार का नाम तभी आता है जब लेख उसी ने लिखा हो।</p>
-    <h2>जांच</h2>
-    {s.autopublish === "1"
-      ? <p>ज़्यादातर मसौदे संपादक पढ़ते हैं। कुछ विषयों की ख़बरें, जब कई संस्थानों की रिपोर्टें आपस में मेल खाती हों, अपने-आप प्रकाशित हो सकती हैं। संवेदनशील विषयों की ख़बरें संपादक के पढ़े बिना प्रकाशित नहीं होतीं।</p>
-      : <p>AI से बना हर मसौदा प्रकाशित होने से पहले संपादक पढ़ते हैं।</p>}
-    <p>प्रकाशन से पहले यह भी जांचा जाता है कि भाषा किसी स्रोत से बहुत मिलती-जुलती न हो और ऐसे आंकड़े न हों जो रिपोर्टों में नहीं हैं। फिर भी ग़लती हो सकती है।</p>
-    <h2>तस्वीरें</h2><p>हम दूसरे संस्थानों की तस्वीरें नहीं उठाते। हर तस्वीर के साथ उसका श्रेय दिया जाता है।</p>
-    <h2>सुधार</h2><p>ग़लती मिलने पर हम ख़बर ठीक करते हैं और बदलाव <a href="/corrections">भूल सुधार</a> पन्ने पर लिखते हैं। <a href="/contact?topic=correction">ग़लती बताएं</a></p>
-    <h2>विज्ञापन</h2><p>विज्ञापन ख़बरों से अलग और “विज्ञापन” लिखकर दिखाए जाते हैं। विज्ञापनदाता ख़बरें तय नहीं करते।</p></> },
+    <p>{s.site_name} का काम पाठकों तक सही, साफ़ और निष्पक्ष ख़बर पहुंचाना है। यहां प्रकाशित हर ख़बर की ज़िम्मेदारी हमारी है। हमारे काम के नियम ये हैं।</p>
+    <h2>सटीकता</h2><p>जल्दी से ज़्यादा ज़रूरी है ख़बर का सही होना। जिस जानकारी की पुष्टि न हुई हो, उसे हम पक्का तथ्य बताकर नहीं लिखते। शीर्षक वही कहता है जो ख़बर में है।</p>
+    <h2>स्रोत और बाइलाइन</h2><p>{s.desk_name} की ख़बरें सार्वजनिक स्रोतों और मीडिया रिपोर्टों में आई जानकारी पर आधारित होती हैं। किसी पत्रकार का नाम तभी आता है जब लेख उसी ने लिखा हो।</p>
+    <h2>निष्पक्षता</h2><p>हम किसी राजनीतिक दल, सरकार, कंपनी या समुदाय का पक्ष नहीं लेते। विवाद की ख़बर में हम सभी पक्षों की उपलब्ध बात रखने की कोशिश करते हैं। आरोप को आरोप ही लिखा जाता है, साबित तथ्य नहीं।</p>
+    <h2>संवेदनशील ख़बरें</h2><p>अपराध, हादसे, आत्महत्या और बच्चों से जुड़ी ख़बरों में हम संयम बरतते हैं। यौन हिंसा के पीड़ितों और अपराध से जुड़े नाबालिगों की पहचान नहीं बताते। धर्म, जाति या समुदाय के ख़िलाफ़ नफ़रत फैलाने वाली सामग्री नहीं छापते।</p>
+    <h2>तस्वीरें</h2><p>हम वही तस्वीरें लगाते हैं जिन्हें इस्तेमाल करने की अनुमति हो, और उनका श्रेय देते हैं। प्रतीकात्मक तस्वीर के साथ यह बात लिखी जाती है।</p>
+    <h2>सुधार</h2><p>तथ्य की ग़लती मिलने पर हम ख़बर ठीक करते हैं और बदलाव ख़बर के नीचे और <a href="/corrections">भूल सुधार</a> पन्ने पर लिखते हैं। <a href="/contact?topic=correction">ग़लती बताएं</a></p>
+    <h2>विज्ञापन</h2><p>विज्ञापन ख़बरों से अलग और “विज्ञापन” लिखकर दिखाए जाते हैं। विज्ञापनदाता ख़बरें तय नहीं करते।</p>
+    <h2>शिकायत और सुझाव</h2><p>किसी ख़बर पर आपत्ति, शिकायत या सुझाव हो तो <a href="/contact">हमें लिखें</a>।</p></> },
   privacy: { title: "निजता नीति", body: (s) => <>
     <h2>हम क्या रखते हैं</h2>
     <p>खाता बनाने पर आपका नाम, ईमेल, देश, पेशा और पसंद के विषय। पासवर्ड सीधे नहीं, एन्क्रिप्टेड रूप में रहता है। न्यूज़लेटर के लिए आपका ईमेल। संपर्क फ़ॉर्म से भेजा गया संदेश।</p>
     <h2>पढ़ने के आंकड़े</h2><p>हम गिनते हैं कि कौन-सा पन्ना कितनी बार पढ़ा गया और पाठक किस वेबसाइट से आए। इन आंकड़ों में आपका नाम, IP पता या कोई पहचान नहीं रखी जाती।</p>
     <h2>कुकी</h2><p>लॉग इन करने पर एक ज़रूरी कुकी लगती है। बिना खाते के सहेजी ख़बरें और रंग की पसंद आपके ब्राउज़र में ही रहती हैं।</p>
     {s.ads_enabled === "1" && <p>हम Google AdSense के विज्ञापन दिखाते हैं। Google और उसके साझेदार आपकी इस और दूसरी वेबसाइटों की यात्राओं के आधार पर विज्ञापन दिखाने के लिए कुकी इस्तेमाल करते हैं। निजी पसंद वाले विज्ञापन आप <a href="https://adssettings.google.com">Google की विज्ञापन सेटिंग</a> में बंद कर सकते हैं। <a href="https://policies.google.com/technologies/partner-sites">Google डेटा का इस्तेमाल कैसे करता है</a></p>}
-    <h2>दूसरी सेवाएं</h2><p>कुछ ख़बरों में YouTube का वीडियो होता है। ऐसा पन्ना खोलने पर आपका ब्राउज़र YouTube से जुड़ता है।</p><p>Google से लॉग इन करने पर Google हमें आपका नाम और ईमेल देता है। हम पाठकों की जानकारी AI सेवाओं को नहीं भेजते और किसी को नहीं बेचते।</p>
+    <h2>दूसरी सेवाएं</h2><p>कुछ ख़बरों में YouTube का वीडियो होता है। ऐसा पन्ना खोलने पर आपका ब्राउज़र YouTube से जुड़ता है।</p><p>Google से लॉग इन करने पर Google हमें आपका नाम और ईमेल देता है। हम पाठकों की जानकारी किसी को नहीं बेचते।</p>
     <h2>आपका अधिकार</h2><p>आप <a href="/account">खाता पन्ने</a> से अपनी जानकारी बदल, डाउनलोड या मिटा सकते हैं।{s.contact_email && <> सवाल हो तो {s.contact_email} पर लिखें।</>}</p></> },
   terms: { title: "शर्तें", body: (s) => <>
     <h2>साइट का इस्तेमाल</h2><p>{s.site_name} पढ़ना मुफ़्त है। साइट को नुकसान पहुंचाने या किसी और के खाते में घुसने की कोशिश न करें।</p>

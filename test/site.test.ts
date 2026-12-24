@@ -27,7 +27,9 @@ test("article markup is valid and hides sources", async () => {
   const h = await (await app.request("/news/monsoon")).text();
   const ld = [...h.matchAll(/<script type="application\/ld\+json">(.*?)<\/script>/gs)].map((m) => JSON.parse(m[1]));
   const a = ld.find((x) => x["@type"] === "NewsArticle"); assert.equal(a.author["@type"], "Organization"); assert.equal(a.inLanguage, "hi-IN");
-  assert.match(h, /href="\/editorial-policy"/); assert.ok(!h.includes("तथ्यों पर आधारित"));
+  assert.match(h, /href="\/editorial-policy"/);
+  for (const p of ["/", "/about", "/editorial-policy", "/privacy", "/author/desk", "/llms.txt"]) assert.doesNotMatch(await (await app.request(p)).text(), /\bAI\b|एआई/, p);
+  assert.ok(!h.includes("तथ्यों पर आधारित"));
 });
 test("ads and ads.txt appear only after a publisher ID is set", async () => {
   assert.ok(!(await (await app.request("/")).text()).includes("adsbygoogle"));

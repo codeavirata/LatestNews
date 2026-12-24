@@ -293,7 +293,7 @@ admin.get("/admin/settings", async (c) => {
         <Toggle label="Keep the site out of search engines" name="noindex" on={s.noindex === "1"} hint="On until launch. Turn it off once the sample articles are gone and real ones are up." />
         <Toggle label="Show a section photo when a story has none" name="stock_photos" on={s.stock_photos === "1"} hint="Readers see it marked as a symbolic picture. Search engines and shared links do not use it." />
         <Toggle label="Show source outlets under AI-assisted articles" name="show_sources" on={s.show_sources === "1"} hint="Off by default. Google's spam policy lists republishing other sites' content without adding value or citing the source as scraping, so turning this on is safer for search." />
-        <Toggle label="Label AI-assisted articles" name="show_ai_label" on={s.show_ai_label === "1"} hint="When off, readers can still find out from the Editorial policy page, linked under every article." />
+        <Toggle label="Label AI-assisted articles" name="show_ai_label" on={s.show_ai_label === "1"} hint="When off, nothing on the public site says that AI helped with a story." />
         <button>Save settings</button></form>
       {samples > 0 && <form className="card" method="post" action="/admin/samples"><h2>Sample articles</h2><p>{samples} sample articles are on the site. They stay out of the sitemap, RSS and newsletter.</p><button className="quiet danger">Delete all sample articles</button></form>}
       {total === 0 && <form className="card" method="post" action="/admin/samples/add"><h2>Sample articles</h2><p>There are no articles yet. Ten marked samples show how the site looks. You can delete them here later.</p><button className="quiet">Add sample articles</button></form>}
