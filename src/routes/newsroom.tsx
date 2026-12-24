@@ -7,8 +7,9 @@ import { atLeast, requireRole } from "../lib/auth.ts";
 import { breaking, createArticle, listPublished, pinned, reindex, setPinned } from "../lib/content.ts";
 import { emailReady } from "../lib/email.ts";
 import { dayKey, parseList } from "../lib/text.ts";
-import { Desk, Field, STATUS, when } from "../views/admin-layout.tsx";
+import { brief, DeleteLink, Desk, Field, STATUS, Status, when } from "../views/admin-layout.tsx";
 import { dayLabel, ReadsChart, readsPerDay } from "../views/chart.tsx";
+import { DayLine, dayStart } from "../views/dayline.tsx";
 import { Pick } from "../views/form.tsx";
 import { page } from "../views/render.ts";
 import { body, go, notes, num } from "./helpers.ts";
@@ -19,12 +20,13 @@ newsroom.use("/workspace/planner/*", requireRole("writer"));
 for (const p of ["home", "tags"]) { newsroom.use(`/workspace/${p}`, requireRole("editor")); newsroom.use(`/workspace/${p}/*`, requireRole("editor")); }
 
 const count = async (sql: string, ...a: any[]) => Number((await one(`select count(*) n ${sql}`, ...a))!.n);
-const dayStart = () => Date.parse(`${dayKey()}T00:00:00+05:30`);
+const many = (n: number, one: string, more = `${one}s`) => `${num(n)} ${n === 1 ? one : more}`;
 
 /* ---------- dashboard ---------- */
-const Tile = ({ label, href, children, note }: { label: string; href?: string; children: ReactNode; note?: string }) => <div><dt>{label}</dt><dd>{href ? <a href={href}>{children}</a> : children}{note && <span className="soft">{note}</span>}</dd></div>;
-const Panel = ({ title, href, more = "See all", children }: { title: string; href?: string; more?: string; children: ReactNode }) => <section className="card block"><header><h2>{title}</h2>{href && <a href={href}>{more}</a>}</header>{children}</section>;
-const Lines = ({ rows, empty }: { rows: { id: number; title: string; side: ReactNode; href?: string }[]; empty: string }) => rows.length ? <ul className="plain lines">{rows.map((r) => <li key={r.id}><a lang="hi" href={r.href ?? `/workspace/edit/${r.id}`}>{r.title || "(No headline)"}</a><span className="soft">{r.side}</span></li>)}</ul> : <p className="soft">{empty}</p>;
+const Part = ({ title, href, more = "See all", children }: { title: string; href?: string; more?: string; children: ReactNode }) => <section className="part"><header><h2>{title}</h2>{href && <a href={href}>{more}</a>}</header>{children}</section>;
+const Lines = ({ rows, empty }: { rows: { id: number; title: string; side: ReactNode; href?: string; drop?: boolean }[]; empty: string }) => rows.length ? <ul className="plain lines">{rows.map((r) => <li key={r.id}><a lang="hi" href={r.href ?? `/workspace/edit/${r.id}`}>{r.title || "(No headline)"}</a><span className="soft">{r.side}</span>{r.drop && <DeleteLink id={r.id} title={r.title} back="/workspace" />}</li>)}</ul> : <p className="soft">{empty}</p>;
+/** What people did, in words. */
+const DID: Record<string, string> = { "article.publish": "published", "article.unpublish": "unpublished", "article.schedule": "scheduled", "article.submit": "sent for review", "article.changes": "asked for changes to", "article.update_live": "updated", "article.correction": "corrected", "article.delete": "deleted", "article.copy": "copied", "article.restore": "restored an older version of", "article.move": "moved", "article.no_ads": "turned ads off on", "article.reword": "reworded passages in", "article.add_samples": "added the sample articles", "article.delete_samples": "deleted the sample articles", "agent.draft": "drafted" };
 
 /** What is left before the site can open to the public. */
 async function setup(): Promise<{ label: string; done: boolean; href: string; how: string }[]> {
@@ -43,7 +45,6 @@ async function setup(): Promise<{ label: string; done: boolean; href: string; ho
 async function attention(u: Row): Promise<{ text: string; href: string }[]> {
   const out: { text: string; href: string }[] = [], s = await settings(), day = now() - 864e5;
   const add = (n: number, text: (n: number) => string, href: string) => { if (n) out.push({ text: text(n), href }); };
-  const many = (n: number, a: string, b = `${a}s`) => `${num(n)} ${n === 1 ? a : b}`;
   add(await count("from articles where status='review' and review_note like 'Scheduled publish stopped%'"), (n) => `${many(n, "scheduled article")} did not go live`, "/workspace/articles?status=review");
   add(await count("from articles where status='review' and json_extract(checks,'$.tooClose')=1"), (n) => `${many(n, "draft")} too close to a source`, "/workspace/articles?status=review");
   add(await count("from assignments where done=0 and due_day<>'' and due_day<?", dayKey()), (n) => `${many(n, "assignment")} past the due date`, "/workspace/planner");
@@ -61,62 +62,67 @@ newsroom.get("/workspace", async (c) => {
   // The article list lived here before, so its old links still work.
   const old = new URL(c.req.url).search;
   if (/[?&](status|q)=/.test(old)) return c.redirect(`/workspace/articles${old}`);
-  const u = c.get("user")!, editor = atLeast(u, "editor"), today = dayKey(), from = dayStart();
+  const u = c.get("user")!, editor = atLeast(u, "editor"), today = dayKey(), from = dayStart(), own = editor ? "" : `and author_id=${Number(u.id)}`;
   const mine = await all("select id,title,status,updated_at from articles where author_id=? and origin='human' and status in ('draft','changes','review') order by status='changes' desc, updated_at desc limit 6", u.id);
   const jobs = await all("select * from assignments where done=0 and assignee_id=? order by due_day='', due_day limit 6", u.id);
-  const next = await all(`select id,title,publish_at from articles where status='scheduled' ${editor ? "" : `and author_id=${Number(u.id)}`} order by publish_at limit 6`);
-  const review = editor ? await all("select a.id,a.title,a.origin,a.updated_at,u.name from articles a left join users u on u.id=a.author_id where a.status='review' order by a.updated_at desc limit 6") : [];
+  const out = await all(`select id,title,published_at from articles where status='published' and is_sample=0 and published_at>=? ${own} order by published_at`, from);
+  const next = await all(`select id,title,publish_at from articles where status='scheduled' ${own} order by publish_at limit 200`);
+  const later = next.filter((a) => a.publish_at >= now() && a.publish_at < from + 864e5), last = out.at(-1);
   const top = await all(`select a.id,a.title,a.slug,sum(v.count) n from views v join articles a on a.id=v.article_id where v.day>=? and a.status='published' ${editor ? "" : `and a.author_id=${Number(u.id)}`} group by a.id order by n desc limit 6`, editor ? today : dayKey(now() - 6 * 864e5));
-  const work = <Panel title="Your work" href="/workspace/articles?by=me">
+  const date = new Date().toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata", weekday: "long", day: "numeric", month: "long" });
+  const day = <section className="sheet today" aria-label="Today">
+    <p className="sum">{out.length ? `${many(out.length, editor ? "story" : "story of yours", editor ? "stories" : "stories of yours")} out today` : editor ? "No story is out yet today" : "None of your stories is out yet today"}{later.length ? `, ${num(later.length)} still to come.` : "."}</p>
+    <DayLine out={out} next={later} />
+    <dl className="ends"><div><dt>Last out</dt><dd>{last ? <><a lang="hi" href={`/workspace/edit/${last.id}`}>{last.title}</a> <span className="soft">{brief(last.published_at)}</span></> : "Nothing yet today"}</dd></div>
+      <div><dt>Next out</dt><dd>{next[0] ? <><a lang="hi" href={`/workspace/edit/${next[0].id}`}>{next[0].title || "(No headline)"}</a> <span className="soft">{brief(next[0].publish_at)}</span></> : <>Nothing is scheduled. <a href="/workspace/planner">Open the planner</a></>}</dd></div></dl>
+  </section>;
+  const work = <Part title="Your work" href="/workspace/articles?by=me">
     <Lines empty="You have no open articles or assignments." rows={[
       ...jobs.map((j) => ({ id: -j.id, title: j.title, href: j.article_id ? `/workspace/edit/${j.article_id}` : "/workspace/planner", side: j.due_day ? `Due ${dayLabel(j.due_day)}` : "Assigned to you" })),
-      ...mine.filter((a) => !jobs.some((j) => j.article_id === a.id)).map((a) => ({ id: a.id, title: a.title, side: STATUS[a.status] })),
-    ]} /></Panel>;
-  const later = <Panel title="Going live next" href="/workspace/planner" more="Open planner"><Lines empty="Nothing is scheduled." rows={next.map((a) => ({ id: a.id, title: a.title, side: when(a.publish_at) }))} /></Panel>;
-  const read = <Panel title={editor ? "Most read today" : "Your most read, last 7 days"} href={atLeast(u, "admin") ? "/admin/analytics" : undefined} more="Analytics"><Lines empty="No reads counted yet." rows={top.map((a) => ({ id: a.id, title: a.title, href: `/news/${a.slug}`, side: num(a.n) }))} /></Panel>;
-  const actions = <><a className="button quiet" href="/" target="_blank">View site</a><form method="post" action="/workspace/new"><button>New article</button></form></>;
-  if (!editor) return page(c, <Desk title="Dashboard" path="/workspace" user={u} {...notes(c)} actions={actions}>
-      <dl className="tiles">
-        <Tile label="Your live articles" href="/workspace/articles?by=me&status=published">{num(await count("from articles where author_id=? and status='published'", u.id))}</Tile>
-        <Tile label="Your drafts" href="/workspace/articles?by=me&status=draft">{num(await count("from articles where author_id=? and status='draft'", u.id))}</Tile>
-        <Tile label="In review" href="/workspace/articles?by=me&status=review">{num(await count("from articles where author_id=? and status='review'", u.id))}</Tile>
-        <Tile label="Changes asked" href="/workspace/articles?by=me&status=changes">{num(await count("from articles where author_id=? and status='changes'", u.id))}</Tile>
-      </dl>
-      <div className="panels">{work}{read}{later}</div>
+      ...mine.filter((a) => !jobs.some((j) => j.article_id === a.id)).map((a) => ({ id: a.id, title: a.title, side: <Status of={a.status} />, drop: editor || a.status === "draft" })),
+    ]} /></Part>;
+  const read = <Part title={editor ? "Most read today" : "Your most read, last 7 days"} href={atLeast(u, "admin") ? "/admin/analytics" : undefined} more="Analytics"><Lines empty="No reads counted yet." rows={top.map((a) => ({ id: a.id, title: a.title, href: `/news/${a.slug}`, side: num(a.n) }))} /></Part>;
+  if (!editor) {
+    const n = Object.fromEntries((await all("select status,count(*) n from articles where author_id=? group by status", u.id)).map((r) => [r.status, r.n]));
+    return page(c, <Desk title={date} path="/workspace" user={u} {...notes(c)}>
+      {day}
+      <div className="split"><div className="sheet">{work}</div><div className="sheet">
+        <Part title="All your articles"><ul className="plain lines">{["draft", "review", "changes", "scheduled", "published"].map((k) => <li key={k}><a href={`/workspace/articles?by=me&status=${k}`}>{STATUS[k]}</a><span className="soft">{num(n[k])}</span></li>)}</ul></Part>{read}</div></div>
     </Desk>);
-
+  }
+  const waiting = await count("from articles where status='review'");
+  const review = await all("select a.id,a.title,a.origin,a.updated_at,a.checks,u.name from articles a left join users u on u.id=a.author_id where a.status='review' order by a.updated_at desc limit 8");
   const data = await readsPerDay(14), todo = await attention(u), flash = await breaking();
   const steps = atLeast(u, "admin") ? await setup() : [], left = steps.filter((x) => !x.done);
   const log = await all("select x.*,u.name,a.title from audit x left join users u on u.id=x.user_id left join articles a on x.target='article:'||a.id where x.action like 'article.%' or x.action='agent.draft' order by x.id desc limit 8");
-  return page(c, <Desk title="Dashboard" path="/workspace" user={u} {...notes(c)} actions={actions}>
-      <dl className="tiles">
-        <Tile label="Reads today" note={`${num(data.at(-2)!.n)} in all of yesterday`}>{num(data.at(-1)!.n)}</Tile>
-        <Tile label="Published today" href="/workspace/articles?status=published">{num(await count("from articles where status='published' and published_at>=?", from))}</Tile>
-        <Tile label="Waiting for review" href="/workspace/articles?status=review">{num(await count("from articles where status='review'"))}</Tile>
-        <Tile label="Scheduled" href="/workspace/articles?status=scheduled">{num(await count("from articles where status='scheduled'"))}</Tile>
-      </dl>
+  return page(c, <Desk title={date} path="/workspace" user={u} {...notes(c)}>
       {flash && <p className="live-line"><b>Breaking line is on the site:</b> <span lang="hi">{flash.text}</span> <a href="/workspace/home">Change</a></p>}
-      <div className="panels">
-        {todo.length > 0 && <Panel title="Needs attention"><ul className="plain lines">{todo.map((t) => <li key={t.text}><a href={t.href}>{t.text}</a></li>)}</ul></Panel>}
-        <Panel title="Waiting for review" href="/workspace/articles?status=review"><Lines empty="Nothing is waiting for review." rows={review.map((a) => ({ id: a.id, title: a.title, side: a.origin === "ai" ? "AI draft" : a.name ?? "News desk" }))} /></Panel>
-        {work}{read}{later}
-        {left.length > 0 && <Panel title={`Site setup: ${steps.length - left.length} of ${steps.length} done`}><ul className="plain lines">{left.map((x) => <li key={x.label}><a href={x.href}>{x.label}</a><span className="soft">{x.how}</span></li>)}</ul></Panel>}
+      {day}
+      <div className="split">
+        <div className="sheet">
+          {todo.length > 0 && <Part title="Needs attention"><ul className="plain todo">{todo.map((t) => <li key={t.text}><a href={t.href}>{t.text}</a></li>)}</ul></Part>}
+          <Part title={waiting ? `${many(waiting, "story", "stories")} waiting for review` : "Review"} href="/workspace/articles?status=review" more="Open review"><Lines empty="Nothing is waiting for review." rows={review.map((a) => ({ id: a.id, title: a.title, drop: true, side: <>{JSON.parse(a.checks || "{}").tooClose && <span className="chip bad">Too close to a source</span>}{a.origin === "ai" ? "AI draft" : a.name ?? "News desk"}, {brief(a.updated_at)}</> }))} /></Part>
+          {work}
+          <Part title="Latest activity" href={atLeast(u, "admin") ? "/admin/audit" : undefined} more="Audit log">{log.length ? <ul className="plain lines">{log.map((r) => <li key={r.id}><p><b>{r.name ?? (r.action === "agent.draft" ? "News agent" : "The schedule")}</b> {DID[r.action] ?? r.action.replace(/^article\./, "").replace(/_/g, " ")} <span lang="hi">{r.title ? <a href={`/workspace/edit/${r.target.slice(8)}`}>{r.title}</a> : r.action === "article.delete" ? r.detail || "(No headline)" : r.target ? <span lang="en">an article that is now deleted</span> : null}</span></p><span className="soft">{brief(r.created_at)}</span></li>)}</ul> : <p className="soft">Nothing has happened yet.</p>}</Part>
+        </div>
+        <div className="sheet">
+          <Part title="Page reads"><p>{num(data.at(-1)!.n)} so far today, {num(data.at(-2)!.n)} in all of yesterday.</p><ReadsChart data={data} /></Part>
+          {read}
+          {left.length > 0 && <Part title={`Site setup, ${steps.length - left.length} of ${steps.length} done`}><ul className="plain steps">{left.map((x) => <li key={x.label}><a href={x.href}>{x.label}</a><span className="soft">{x.how}</span></li>)}</ul></Part>}
+        </div>
       </div>
-      <h2>Page reads, last 14 days</h2>
-      <ReadsChart data={data} />
-      <h2>Latest activity</h2>
-      {log.length ? <div className="scroll"><table><tbody>{log.map((r) => <tr key={r.id}><td>{r.name ?? "News agent or schedule"}</td><td>{r.action.replace(/^article\./, "").replace(/[._]/g, " ")}</td><td lang="hi">{r.title ? <a href={`/workspace/edit/${r.target.slice(8)}`}>{r.title}</a> : r.action === "article.delete" ? r.detail : ""}</td><td className="soft">{when(r.created_at)}</td></tr>)}</tbody></table></div> : <p className="soft">Nothing has happened yet.</p>}
     </Desk>);
 });
 
 /* ---------- home page and breaking news ---------- */
 const HOURS = [1, 2, 4, 8, 24];
+const Pic = ({ id }: { id: number | null }) => <span className="pic">{id ? <img src={`/media/${id}`} alt="" width="84" height="56" loading="lazy" /> : <span className="soft">No photo</span>}</span>;
 newsroom.get("/workspace/home", async (c) => {
   const s = await settings(), ids = await pinned(), on = await breaking(), q = (c.req.query("q") ?? "").trim();
   const recent = await listPublished("(?='' or instr(lower(a.title),lower(?))>0)", [q, q], 30), by = new Map((await listPublished("a.featured>0", [], 20)).map((a) => [a.id, a]));
   const places = ids.map((id) => by.get(id)!).filter(Boolean), about = Number(s.breaking_article);
   const linked = about && !recent.some((a) => a.id === about) ? await listPublished("a.id=?", [about], 1) : [];
-  return page(c, <Desk title="Home page" path="/workspace/home" user={c.get("user")!} {...notes(c)} actions={<a className="button quiet" href="/" target="_blank">View site</a>}>
+  return page(c, <Desk title="Home page" path="/workspace/home" user={c.get("user")!} {...notes(c)}>
       <form className="card" method="post" action="/workspace/home/breaking"><h2>Breaking news line</h2>
         <p className="soft">{on ? `On every page until ${when(Number(s.breaking_until))}.` : "Not showing. A red line at the top of every page, which goes away by itself."} Readers see a change within a minute.</p>
         <Field label="Text" name="text" value={on?.text} maxLength={140} required lang="hi" />
@@ -126,11 +132,12 @@ newsroom.get("/workspace/home", async (c) => {
       </form>
       <h2>Top stories</h2>
       <p className="soft">Number 1 is the lead, 2 and 3 stand below it. Places after that open the list of latest stories. With no picks, the newest stories fill the page.</p>
-      {places.length ? <div className="scroll"><table><tbody>{places.map((a, i) => <tr key={a.id}><td className="n place">{i + 1}</td><td lang="hi"><a href={`/workspace/edit/${a.id}`}>{a.title}</a><span className="soft block-line">{a.cat_name}, {when(a.published_at)}</span></td>
-        <td><form className="inline end" method="post" action="/workspace/home/order"><input type="hidden" name="id" value={a.id} /><button className="quiet" name="do" value="up" disabled={!i} aria-label={`Move up: ${a.title}`}>Up</button><button className="quiet" name="do" value="down" disabled={i === places.length - 1} aria-label={`Move down: ${a.title}`}>Down</button><button className="quiet" name="do" value="remove" aria-label={`Remove: ${a.title}`}>Remove</button></form></td></tr>)}</tbody></table></div> : <p>No picks yet.</p>}
+      {places.length ? <ol className="plain places">{places.map((a, i) => <li key={a.id} className={i ? undefined : "lead"}><span className="place">{i + 1}</span><Pic id={a.cover_id} />
+        <span className="what" lang="hi"><a href={`/workspace/edit/${a.id}`}>{a.title}</a><span className="soft block-line">{a.cat_name}, {brief(a.published_at)}</span></span>
+        <form className="inline end" method="post" action="/workspace/home/order"><input type="hidden" name="id" value={a.id} /><button className="quiet" name="do" value="up" disabled={!i} aria-label={`Move up: ${a.title}`}>Up</button><button className="quiet" name="do" value="down" disabled={i === places.length - 1} aria-label={`Move down: ${a.title}`}>Down</button><button className="quiet" name="do" value="remove" aria-label={`Remove: ${a.title}`}>Remove</button></form></li>)}</ol> : <p>No picks yet.</p>}
       <div className="bar"><h2>Add a story</h2><form><input type="search" name="q" defaultValue={q} placeholder="Find by headline" aria-label="Find by headline" /></form></div>
-      {recent.some((a) => !ids.includes(a.id)) ? <div className="scroll"><table><tbody>{recent.filter((a) => !ids.includes(a.id)).slice(0, 15).map((a) => <tr key={a.id}><td lang="hi">{a.title}<span className="soft block-line">{a.cat_name}, {when(a.published_at)}</span></td>
-        <td><form className="inline end" method="post" action="/workspace/home/order"><input type="hidden" name="id" value={a.id} /><button className="quiet" name="do" value="lead">Make lead</button><button className="quiet" name="do" value="add" disabled={ids.length >= 9}>Add</button></form></td></tr>)}</tbody></table></div> : <p>{q ? "No live article matches." : "No other live articles."}</p>}
+      {recent.some((a) => !ids.includes(a.id)) ? <ul className="plain places">{recent.filter((a) => !ids.includes(a.id)).slice(0, 15).map((a) => <li key={a.id}><Pic id={a.cover_id} /><span className="what" lang="hi">{a.title}<span className="soft block-line">{a.cat_name}, {brief(a.published_at)}</span></span>
+        <form className="inline end" method="post" action="/workspace/home/order"><input type="hidden" name="id" value={a.id} /><button className="quiet" name="do" value="lead">Make lead</button><button className="quiet" name="do" value="add" disabled={ids.length >= 9}>Add</button></form></li>)}</ul> : <p>{q ? "No live article matches." : "No other live articles."}</p>}
     </Desk>);
 });
 newsroom.post("/workspace/home/breaking", async (c) => {
@@ -174,7 +181,7 @@ newsroom.get("/workspace/planner", requireRole("writer"), async (c) => {
         const own = j.assignee_id === u.id, late = j.due_day && j.due_day < days[0];
         return <tr key={j.id} id={`job-${j.id}`}><td lang="hi"><b>{j.title}</b>{j.category && <span className="chip">{cats.find((x) => x.slug === j.category)?.name}</span>}{j.details && <span className="soft block-line">{j.details}</span>}</td>
           <td>{editor ? <form className="inline" method="post" action={`/workspace/planner/${j.id}`}><select name="who" defaultValue={j.assignee_id ?? ""} aria-label={`Who writes ${j.title}`}><option value="">Nobody yet</option>{people.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select><button className="quiet" name="do" value="assign">Set</button></form> : j.who ?? "Nobody yet"}</td>
-          <td className={late ? "bad" : undefined}>{j.due_day ? `${dayLabel(j.due_day)}${late ? ", late" : ""}` : "No date"}</td><td>{j.status ? STATUS[j.status] : "Not started"}</td>
+          <td data-l="Due" className={late ? "bad" : undefined}>{j.due_day ? `${dayLabel(j.due_day)}${late ? ", late" : ""}` : "No date"}</td><td>{j.status ? <Status of={j.status} /> : "Not started"}</td>
           <td><form className="inline end" method="post" action={`/workspace/planner/${j.id}`}>
             {j.article_id ? (editor || own) && <a className="button quiet" href={`/workspace/edit/${j.article_id}`}>Open</a> : (own || editor || !j.assignee_id) && <button className="quiet" name="do" value="start">Start writing</button>}
             {(editor || own) && <button className="quiet" name="do" value="done">Done</button>}{editor && <button className="quiet danger" name="do" value="delete">Remove</button>}</form></td></tr>; })}</tbody></table></div> : <p>No open assignments.{editor ? " Add the first one below." : ""}</p>}
@@ -220,7 +227,7 @@ newsroom.get("/workspace/tags", async (c) => {
   const rows = await all("select t.value tag,count(*) n,sum(a.status='published') live from articles a, json_each(a.tags) t where ?='' or instr(lower(t.value),lower(?))>0 group by t.value order by n desc, t.value limit 200", q, q);
   return page(c, <Desk title="Tags" path="/workspace/tags" user={c.get("user")!} {...notes(c)}>
       <div className="bar"><p className="soft">Give a tag the name of another one to join the two.</p><form><input type="search" name="q" defaultValue={q} placeholder="Find a tag" aria-label="Find a tag" /></form></div>
-      {rows.length ? <div className="scroll"><table><thead><tr><th>Tag</th><th className="n">Articles</th><th></th></tr></thead><tbody>{rows.map((r) => <tr key={r.tag}><td lang="hi">{r.live ? <a href={`/tag/${encodeURIComponent(r.tag)}`}>{r.tag}</a> : r.tag}</td><td className="n">{num(r.n)}</td>
+      {rows.length ? <div className="scroll"><table><thead><tr><th>Tag</th><th className="n">Articles</th><th></th></tr></thead><tbody>{rows.map((r) => <tr key={r.tag}><td lang="hi">{r.live ? <a href={`/tag/${encodeURIComponent(r.tag)}`}>{r.tag}</a> : r.tag}</td><td className="n" data-l="Articles">{num(r.n)}</td>
         <td><form className="inline end" method="post" action="/workspace/tags"><input type="hidden" name="tag" value={r.tag} /><input name="to" lang="hi" defaultValue={r.tag} aria-label={`New name for ${r.tag}`} maxLength={60} /><button className="quiet" name="do" value="rename">Rename</button><button className="quiet danger" name="do" value="remove">Remove</button></form></td></tr>)}</tbody></table></div> : <p>{q ? "No tag matches." : "No article has a tag yet."}</p>}
     </Desk>);
 });

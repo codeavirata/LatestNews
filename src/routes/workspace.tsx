@@ -11,8 +11,9 @@ import { blockers, createArticle, fullArticle, listPublished, publish, removeArt
 import { dayKey, parseList, plain, slugify } from "../lib/text.ts";
 import { articlePage } from "./public.tsx";
 import { asset } from "../views/layout.tsx";
-import { Desk, Field, STATUS, when } from "../views/admin-layout.tsx";
+import { brief, DeleteLink, Desk, Field, STATUS, Status, when } from "../views/admin-layout.tsx";
 import { Pick } from "../views/form.tsx";
+import { Icon, type IconName } from "../views/icons.tsx";
 import { page } from "../views/render.ts";
 import { body, go, notes, num } from "./helpers.ts";
 
@@ -23,6 +24,8 @@ workspace.use("/workspace/*", requireRole("writer"));
 const PLACEHOLDER = /^draft-[a-z0-9]{8}$/;
 /** Writers reach their own work until it is published. Editors reach everything. */
 const mayEdit = (u: Row, a: Row) => atLeast(u, "editor") || (a.author_id === u.id && a.origin === "human" && ["draft", "review", "changes"].includes(a.status));
+/** Writers may delete their own drafts. Editors may delete anything. */
+const mayDelete = (u: Row, a: Row) => atLeast(u, "editor") || (a.author_id === u.id && a.origin === "human" && a.status === "draft");
 async function load(c: Context<Env>) {
   const a = await fullArticle("a.id=?", Number(c.req.param("id")) || 0);
   return a && mayEdit(c.get("user")!, a) ? a : null;
@@ -44,12 +47,12 @@ workspace.get("/workspace/articles", async (c) => {
   if (q) { where.push("instr(lower(a.title),lower(?))>0"); args.push(q); }
   const counts = Object.fromEntries((await all(`select a.status,count(*) n from articles a where ${where.join(" and ")} group by a.status`, ...args)).map((r) => [r.status, r.n]));
   if (st) { where.push("a.status=?"); args.push(st); }
-  const rows = await all(`select a.id,a.title,a.status,a.origin,a.updated_at,a.published_at,a.publish_at,a.is_sample,a.featured,a.checks,c.name cat,u.name author,(select coalesce(sum(count),0) from views v where v.article_id=a.id and v.day>=?) reads
+  const rows = await all(`select a.id,a.title,a.status,a.origin,a.updated_at,a.published_at,a.publish_at,a.is_sample,a.featured,a.checks,a.slug,a.cover_id,a.author_id,c.name cat,u.name author,(select coalesce(sum(count),0) from views v where v.article_id=a.id and v.day>=?) reads
     from articles a join categories c on c.slug=a.category left join users u on u.id=a.author_id where ${where.join(" and ")} order by ${SORTS[sort][1]}, a.id desc limit ? offset ?`, dayKey(now() - 29 * 864e5), ...args, PER + 1, (at - 1) * PER);
   const s = await settings(), cats = await categories(), people = editor ? await all("select id,name from users where role<>'reader' order by name") : [];
   const link = (x: Record<string, string | number>) => { const p = new URLSearchParams(Object.entries({ status: st, q, section: sec, by: editor ? by : "", needs, sort: sort === "changed" ? "" : sort, ...x }).filter(([, v]) => v).map(([k, v]) => [k, String(v)])); return `/workspace/articles${p.size ? `?${p}` : ""}`; };
   const here = link({ page: at > 1 ? at : "" });
-  return page(c, <Desk title={st === "review" ? "Review" : "Articles"} path={st === "review" ? "/workspace/articles?status=review" : "/workspace/articles"} user={u} {...notes(c)} actions={<form method="post" action="/workspace/new"><button>New article</button></form>}>
+  return page(c, <Desk title={st === "review" ? "Review" : "Articles"} path={st === "review" ? "/workspace/articles?status=review" : "/workspace/articles"} user={u} {...notes(c)}>
       <nav className="tabs" aria-label="Status"><a href={link({ status: "" })} aria-current={!st ? "page" : undefined}>All</a>{Object.entries(STATUS).map(([k, v]) => <a key={k} href={link({ status: k })} aria-current={st === k ? "page" : undefined}>{v} <span className="soft">{counts[k] ?? 0}</span></a>)}</nav>
       <form className="filters" data-auto>
         {st && <input type="hidden" name="status" value={st} />}
@@ -61,23 +64,29 @@ workspace.get("/workspace/articles", async (c) => {
         <button className="quiet">Show</button>
       </form>
       {rows.length ? <form method="post" action="/workspace/bulk"><input type="hidden" name="back" value={here} />
-        <div className="scroll"><table><thead><tr>{editor && <th className="tick"><input type="checkbox" data-all aria-label="Select all" /></th>}<th>Headline</th><th>Status</th><th>Section</th><th>By</th><th className="n nowrap">Reads, 30 days</th><th>Changed</th></tr></thead><tbody>
+        <table className="stories"><thead><tr>{editor && <th className="tick"><input type="checkbox" data-all aria-label="Select all" /></th>}<th colSpan={2}>Headline</th><th>Status</th><th className="n">Reads, 30 days</th><th>Changed</th><th><span className="hide">Actions</span></th></tr></thead><tbody>
         {rows.slice(0, PER).map((a) => { const k = JSON.parse(a.checks || "{}"); return <tr key={a.id}>
           {editor && <td className="tick"><input type="checkbox" name="id" value={a.id} aria-label={`Select ${a.title || "article"}`} /></td>}
-          <td lang="hi"><a href={`/workspace/edit/${a.id}`}><b>{a.title || "(No headline)"}</b></a>{a.featured > 0 && a.status === "published" ? <span className="chip">{a.featured === 1 ? "Lead" : `Home, place ${a.featured}`}</span> : null}{a.is_sample ? <span className="chip">Sample</span> : null}{k.tooClose && <span className="chip bad">Too close to a source</span>}{k.numbers?.length > 0 && <span className="chip warn">Check numbers</span>}</td>
-          <td>{STATUS[a.status]}{a.status === "scheduled" && <span className="soft"> {when(a.publish_at)}</span>}</td><td lang="hi">{a.cat}</td><td className="nowrap">{a.origin === "ai" ? "AI draft" : a.author ?? s.desk_name}</td><td className="n">{num(a.reads)}</td><td className="nowrap">{when(a.updated_at)}</td></tr>; })}
-        </tbody></table></div>
-        {editor && <div className="filters bulk"><span>With the selected articles:</span><button className="quiet" name="do" value="publish">Publish</button><button className="quiet" name="do" value="unpublish">Unpublish</button><button className="quiet" name="do" value="no_ads">Turn ads off</button>
-          <select name="to" aria-label="Section to move to" lang="hi">{cats.map((x) => <option key={x.slug} value={x.slug}>{x.name}</option>)}</select><button className="quiet" name="do" value="move">Move to section</button></div>}
+          <td className="pic">{a.cover_id ? <img src={`/media/${a.cover_id}`} alt="" width="84" height="56" loading="lazy" /> : <span className="soft">No photo</span>}</td>
+          <td className="what" lang="hi"><a href={`/workspace/edit/${a.id}`}>{a.title || "(No headline)"}</a>
+            <span className="soft">{a.cat}, {a.origin === "ai" ? "AI draft" : a.author ?? s.desk_name}{a.featured > 0 && a.status === "published" ? <span className="chip">{a.featured === 1 ? "Lead" : `Home, place ${a.featured}`}</span> : null}{a.is_sample ? <span className="chip">Sample</span> : null}{k.tooClose && <span className="chip bad">Too close to a source</span>}{k.numbers?.length > 0 && <span className="chip warn">Check numbers</span>}</span></td>
+          <td className="nowrap"><Status of={a.status} />{a.status === "scheduled" && <span className="soft block-line">{brief(a.publish_at)}</span>}</td><td className="n reads">{a.published_at ? num(a.reads) : ""}</td><td className="nowrap changed">{brief(a.updated_at)}</td>
+          <td className="does">{a.status === "published" && <a className="icon" href={`/news/${a.slug}`} target="_blank" aria-label={`View on the site: ${a.title}`} title="View on the site"><Icon name="open" /></a>}{mayDelete(u, a) && <DeleteLink id={a.id} title={a.title} back={here} />}</td></tr>; })}
+        </tbody></table>
+        {editor && <div className="bulk"><b data-picked>With the selected articles</b><button name="do" value="publish">Publish</button><button name="do" value="unpublish">Unpublish</button><button name="do" value="no_ads">Turn ads off</button>
+          <span className="move"><select name="to" aria-label="Section to move to" lang="hi">{cats.map((x) => <option key={x.slug} value={x.slug}>{x.name}</option>)}</select><button name="do" value="move">Move</button></span><button className="drop-it" name="do" value="delete"><Icon name="trash" />Delete</button></div>}
       </form> : <p>{q || sec || needs || (editor && by) ? "No article matches these filters." : st === "review" ? "Nothing is waiting for review." : "No articles here yet."}</p>}
       {(at > 1 || rows.length > PER) && <p className="acts">{at > 1 && <a className="button quiet" href={link({ page: at - 1 })}>Previous</a>}{rows.length > PER && <a className="button quiet" href={link({ page: at + 1 })}>Next</a>}</p>}
     </Desk>,
   );
 });
+/** Forms may only lead back to the dashboard or the article list. */
+const backTo = (asked: string) => (/^\/workspace(\/articles)?(\?|$)/.test(asked) ? asked : "/workspace/articles");
 workspace.post("/workspace/bulk", requireRole("editor"), async (c) => {
-  const b = await body(c), u = c.get("user")!, act = b.get("do"), to = b.get("to"), asked = b.get("back"), back = /^\/workspace\/articles(\?|$)/.test(asked) ? asked : "/workspace/articles";
+  const b = await body(c), u = c.get("user")!, act = b.get("do"), to = b.get("to"), back = backTo(b.get("back", 1000));
   const ids = [...new Set(b.list("id").map(Number))].filter(Boolean).slice(0, PER);
   if (!ids.length) return go(c, back, "", "Select at least one article first.");
+  if (act === "delete") return c.redirect(`/workspace/delete?${new URLSearchParams([...ids.map((id) => ["id", String(id)]), ["back", back]])}`, 303);
   if (act === "move" && !(await categories()).some((x) => x.slug === to)) return go(c, back, "", "Choose a section.");
   let done = 0; const left: string[] = [];
   for (const id of ids) {
@@ -91,12 +100,49 @@ workspace.post("/workspace/bulk", requireRole("editor"), async (c) => {
   const word = { publish: "published", unpublish: "unpublished", move: "moved", no_ads: "now without ads" }[act];
   return go(c, back, `${done} ${done === 1 ? "article" : "articles"} ${word}.`, left.length ? `${left.length} not published. ${left.slice(0, 5).join(" ")}` : "");
 });
+
+/* ---------- deleting ---------- */
+const PICKED = `select a.id,a.title,a.status,a.origin,a.author_id,a.cover_id,a.publish_at,c.name cat,u.name author,(select coalesce(sum(count),0) from views v where v.article_id=a.id) reads,
+  (select group_concat(p.name,', ') from editing e join users p on p.id=e.user_id where e.article_id=a.id and e.at>? and e.user_id<>?) open
+  from articles a join categories c on c.slug=a.category left join users u on u.id=a.author_id`;
+const picked = (ids: string[], u: Row) => { const n = [...new Set(ids.map(Number))].filter(Number.isSafeInteger).slice(0, PER); return n.length ? all(`${PICKED} where a.id in (${n.map(() => "?").join(",")}) order by a.status='published' desc, a.updated_at desc`, now() - 60e3, u.id, ...n) : Promise.resolve([] as Row[]); };
+const stories = (n: number) => `${n} ${n === 1 ? "article" : "articles"}`;
+workspace.get("/workspace/delete", async (c) => {
+  const u = c.get("user")!, asked = await picked(c.req.queries("id") ?? [], u), rows = asked.filter((a) => mayDelete(u, a)), back = backTo(c.req.query("back") ?? "");
+  if (!rows.length) return go(c, back, "", asked.length ? "You can only delete your own drafts. Ask an editor to delete this one." : "That article was already deleted.");
+  const live = rows.filter((a) => a.status === "published").length, s = await settings(), busy = rows.filter((a) => a.open);
+  return page(c, <Desk title={rows.length === 1 ? "Delete this article?" : `Delete ${stories(rows.length)}?`} path="/workspace/articles" user={u} {...notes(c)}>
+      <form className="sheet confirm" method="post" action="/workspace/delete"><input type="hidden" name="back" value={back} />
+        <p>The text, history, team notes and read counts are removed for good. This cannot be undone.{rows.some((a) => a.origin === "ai") && " The news agent can still write about the same event if new reports come in."}</p>
+        <ul className="plain lines">{rows.map((a) => <li key={a.id}><input type="hidden" name="id" value={a.id} /><span lang="hi"><b>{a.title || "(No headline)"}</b><span className="soft block-line">{a.cat}, {a.origin === "ai" ? "AI draft" : a.author ?? s.desk_name}, <span lang="en">{num(a.reads)} {Number(a.reads) === 1 ? "read" : "reads"}</span></span></span><Status of={a.status} /></li>)}</ul>
+        {busy.length > 0 && <p className="warn">{busy.map((a) => `${a.open} has “${a.title || "(No headline)"}” open right now.`).join(" ")}</p>}
+        {live > 0 && <label className="toggle danger"><input type="checkbox" name="live" value="1" required={live === rows.length} /><span><b>{live === 1 ? "Also delete the live article" : `Also delete the ${live} live articles`}</b><span className="soft">{live === 1 ? "Readers can see it now. Its address stops working within a minute, also in search results and shared links." : "Readers can see them now. Their addresses stop working within a minute, also in search results and shared links."}{live < rows.length && ` Leave this empty to keep ${live === 1 ? "it" : "them"}.`}</span></span></label>}
+        <div className="acts"><button className="danger">Delete for good</button><a className="button quiet" href={back}>Keep {rows.length === 1 ? "it" : "them"}</a>{atLeast(u, "admin") && <a href="/admin/backup">Download a backup first</a>}</div>
+      </form>
+    </Desk>);
+});
+workspace.post("/workspace/delete", async (c) => {
+  const u = c.get("user")!, b = await body(c), back = backTo(b.get("back", 1000)), rows = await picked(b.list("id"), u);
+  let done = 0, kept = 0, not = 0;
+  for (const a of rows) {
+    if (!mayDelete(u, a)) { not++; continue; }
+    if (a.status === "published" && !b.has("live")) { kept++; continue; }
+    await removeArticle(a.id); await audit(u.id, "article.delete", `article:${a.id}`, a.title); done++;
+  }
+  const why = [kept && `${stories(kept)} kept, because ${kept === 1 ? "it is" : "they are"} live.`, not && `${stories(not)} not deleted. You can only delete your own drafts.`].filter(Boolean).join(" ");
+  return go(c, back, done ? `${stories(done)} deleted.` : "", why || (done ? "" : "Nothing was deleted."));
+});
 workspace.post("/workspace/new", async (c) => {
   const u = c.get("user")!;
   const id = await createArticle({ title: "", category: (await categories())[0].slug, author_id: u.id, slug: `draft-${now().toString(36)}` }, { user_id: u.id });
   return c.redirect(`/workspace/edit/${id}`, 303);
 });
 
+/** The writing tools, in groups: command, name, and an icon or letter where that says enough. */
+const TOOLS: [string, string, string?][][] = [
+  [["undo", "Undo", "undo"], ["redo", "Redo", "redo"]], [["bold", "Bold", "B"], ["italic", "Italic", "I"]], [["h2", "Heading"], ["h3", "Subheading"]], [["ul", "List", "list"], ["quote", "Quote", "quote"], ["link", "Link", "link"]],
+  [["image", "Image", "image"], ["video", "Video", "video"], ["table", "Table", "table"]], [["also", "Also read"]],
+];
 workspace.get("/workspace/edit/:id", async (c) => {
   const u = c.get("user")!, a = await load(c);
   if (!a) return c.notFound();
@@ -108,8 +154,8 @@ workspace.get("/workspace/edit/:id", async (c) => {
   const extra = JSON.parse(a.checks || "{}");
   const talk = await all("select n.*,u.name from notes n left join users u on u.id=n.user_id where n.article_id=? order by n.id", a.id);
   const state = { id: a.id, version: a.version, status: a.status, body: a.body, live: a.status === "published", cover: a.cover_id };
-  return page(c, <Desk title="Edit article" path="/workspace/articles" user={u} wide {...notes(c)} actions={<>
-      <span id="saved" role="status" className="soft">{STATUS[a.status]}</span>
+  return page(c, <Desk title={a.title ? "Edit article" : "New article"} path="/workspace/articles" user={u} wide {...notes(c)} actions={<>
+      <Status of={a.status} /><span id="saved" role="status" className="soft"></span>
       <button type="button" className="quiet" id="focus">Focus</button><button type="button" className="quiet" id="history">History</button><button type="button" className="quiet" id="preview">Mobile preview</button>
       {a.status === "published" ? <><a className="button quiet" href={`/news/${a.slug}`} target="_blank">View</a><button type="button" id="update-live">Update live article</button></>
         : editor ? <button type="button" id="publish">Publish</button> : a.status === "review" ? <span>Waiting for review</span> : <button type="button" id="submit">Send for review</button>}
@@ -121,7 +167,7 @@ workspace.get("/workspace/edit/:id", async (c) => {
           <textarea id="title" rows={1} placeholder="शीर्षक" aria-label="Headline" defaultValue={a.title} />
           <textarea id="dek" rows={1} placeholder="एक पंक्ति में ख़बर का सार" aria-label="Summary line" defaultValue={a.dek} />
           <div className="tools" role="toolbar" aria-label="Formatting" lang="en">
-            {[["undo", "Undo"], ["redo", "Redo"], ["bold", "Bold"], ["italic", "Italic"], ["h2", "Heading"], ["h3", "Subheading"], ["ul", "List"], ["quote", "Quote"], ["link", "Link"], ["image", "Image"], ["video", "Video"], ["table", "Table"], ["also", "Also read"]].map(([d, l]) => <button type="button" data-cmd={d}>{l}</button>)}
+            {TOOLS.map((set, i) => <div key={i}>{set.map(([d, l, icon]) => <button key={d} type="button" data-cmd={d} title={l} aria-label={icon ? l : undefined}>{icon ? icon.length === 1 ? icon === "I" ? <em>I</em> : <b>{icon}</b> : <Icon name={icon as IconName} /> : l}</button>)}</div>)}
           </div>
           <div className="tools" id="table-tools" role="toolbar" aria-label="Table" lang="en" hidden>{[["row+", "Add row"], ["col+", "Add column"], ["row-", "Remove row"], ["col-", "Remove column"], ["table-", "Remove table"]].map(([d, l]) => <button key={d} type="button" data-table={d}>{l}</button>)}</div>
           <div id="editor"></div>
@@ -167,7 +213,7 @@ workspace.get("/workspace/edit/:id", async (c) => {
             <div className="field"><span className="label">Cover image</span><div id="cover">{a.cover_id ? <img src={`/media/${a.cover_id}`} alt="" /> : null}</div><button type="button" className="quiet" id="pick-cover">Choose cover</button> <button type="button" className="quiet" id="drop-cover" hidden={!a.cover_id}>Remove</button></div>
             {editor && <><label className="toggle"><input type="checkbox" id="featured" defaultChecked={a.featured === 1} /><span>Lead story on the home page</span></label><label className="toggle"><input type="checkbox" id="no-ads" defaultChecked={!!a.no_ads} /><span>No ads on this article</span></label></>}
           </details>
-          <details open><summary>SEO</summary>
+          <details open><summary>Search engines</summary>
             <div className="field"><label htmlFor="keyword">Main search phrase</label><input id="keyword" lang="hi" /><span className="soft">Used only for the checks below.</span></div>
             <div className="field"><label htmlFor="seo-title">Search title <output id="n-title"></output></label><input id="seo-title" lang="hi" defaultValue={a.seo_title} /></div>
             <div className="field"><label htmlFor="seo-desc">Search description <output id="n-desc"></output></label><textarea id="seo-desc" lang="hi" rows={3} defaultValue={a.seo_description} /></div>
@@ -182,6 +228,7 @@ workspace.get("/workspace/edit/:id", async (c) => {
           {editor && a.status === "published" && <details><summary>Corrections</summary>
             <div className="field"><label htmlFor="correction">What was wrong and what changed (readers see this)</label><textarea id="correction" lang="hi" rows={3}></textarea></div><button type="button" className="quiet" id="add-correction">Add correction</button>
             <hr /><button type="button" className="quiet" id="unpublish">Unpublish</button></details>}
+          {editor && a.status === "published" && <details><summary>Delete</summary><p className="soft">Takes the live article off the site and removes it with its history for good. The next page asks once more.</p><a className="button quiet danger" href={`/workspace/delete?id=${a.id}`}>Delete live article</a></details>}
           {a.origin === "human" && <details><summary>Copy</summary><p className="soft">Starts a new draft with the same text. Handy for daily rates, scores and forecasts.</p><button type="button" className="quiet" id="copy">Copy to a new draft</button></details>}
           {(editor || a.status === "draft") && a.status !== "published" && <details><summary>Delete</summary><p className="soft">Removes the article and its history for good.</p><button type="button" className="quiet danger" id="delete">Delete article</button></details>}
         </aside>

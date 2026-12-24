@@ -144,7 +144,7 @@ function start() {
         return false;
       },
     },
-    onUpdate: () => { touch(); slash(); }, onSelectionUpdate: () => { slash(); tools(); }, onBlur: () => { menu.hidden = true; },
+    onUpdate: () => { touch(); slash(); }, onSelectionUpdate: () => slash(), onBlur: () => { menu.hidden = true; },
   });
   const insertImage = () => openImages((m) => editor.chain().focus().setImage({ src: `/media/${m.id}`, alt: m.alt }).run());
   const addTable = () => !editor.isActive("table") && editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run();
@@ -190,6 +190,8 @@ function start() {
   document.querySelectorAll<HTMLElement>("[data-cmd]").forEach((b) => (b.onclick = () => { editor.view.focus(); cmds[b.dataset.cmd!](); }));
   const marks: Record<string, [string, object?]> = { bold: ["bold"], italic: ["italic"], h2: ["heading", { level: 2 }], h3: ["heading", { level: 3 }], ul: ["bulletList"], quote: ["blockquote"], link: ["link"] };
   const tools = () => { for (const [k, m] of Object.entries(marks)) $(`[data-cmd=${k}]`).setAttribute("aria-pressed", String(editor.isActive(m[0], m[1]))); $("#table-tools").hidden = !editor.isActive("table"); };
+  // Every change counts, also one that leaves the cursor where it was, such as turning a line into a heading.
+  editor.on("transaction", tools);
 
   /* ---- saving ---- */
   const say = (t: string, bad = false) => { const s = $("#saved"); s.textContent = t; s.classList.toggle("bad", bad); };
