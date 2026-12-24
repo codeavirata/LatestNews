@@ -28,3 +28,8 @@ test("a story without a photo shows a captioned section photo until the setting 
   await setSetting("stock_photos", "0");
   assert.ok(!(await page("/")).includes("/stock/")); assert.ok(!(await page("/news/match")).includes("प्रतीकात्मक तस्वीर"));
 });
+test("the front page shows the main story's key facts, and an article names its section on a board", async () => {
+  await createArticle({ title: "बजट की ख़बर", dek: "सार", body: `<p>${"यह परीक्षण के लिए लिखा गया वाक्य है। ".repeat(12)}</p>`, category: "karobar", slug: "budget", tags: [], key_points: ["पहला तथ्य", "दूसरा तथ्य"] } as any, { status: "published", published_at: Date.now() - 500 });
+  assert.match(await page("/"), /class="facts"><li>पहला तथ्य<\/li><li>दूसरा तथ्य/);
+  assert.match(await page("/news/budget"), /class="board" href="\/karobar">कारोबार/);
+});

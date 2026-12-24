@@ -296,7 +296,7 @@ tr:target { background: var(--color-accent-muted); }
 .tools label { display: flex; align-items: center; gap: 8px; }
 .linkbox { display: flex; gap: 8px; padding: 8px 0; }
 .linkbox button { flex: none; }
-.ProseMirror { min-height: 50vh; padding: 20px 0; outline: 0; font: 400 1.35rem/1.78 Tiro, "Noto Serif Devanagari", serif; }
+.ProseMirror { min-height: 50vh; padding: 20px 0; outline: 0; font: 400 1.35rem/1.78 News, "Noto Serif Devanagari", serif; }
 .ProseMirror p { margin: 0 0 1.1em; }
 .ProseMirror :is(h2, h3) { margin: 1.3em 0 .4em; font: 700 1.7rem/1.35 var(--font-family-heading); }
 .ProseMirror h3 { font-size: 1.4rem; }

@@ -10,7 +10,7 @@ import { all, categories, settings, type Row } from "../db.ts";
 import { breaking, trending } from "../lib/content.ts";
 import { atLeast } from "../lib/auth.ts";
 import { emailReady } from "../lib/email.ts";
-import { agoHi, todayHi } from "../lib/text.ts";
+import { agoHi, clockHi, todayHi } from "../lib/text.ts";
 import { khabarTheme } from "../theme/khabar.js";
 import { Trap } from "./form.tsx";
 import { Icon, type IconName } from "./icons.tsx";
@@ -64,12 +64,12 @@ export const Page = async (p: PageProps) => {
         <meta name="twitter:card" content="summary_large_image" />
         {p.article && <meta property="article:published_time" content={new Date(p.article.published_at).toISOString()} />}
         {p.article && <meta property="article:modified_time" content={new Date(p.article.updated_at).toISOString()} />}
-        <meta name="theme-color" content="#b3092f" />
+        <meta name="theme-color" content="#ffc600" />
         <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
         <link rel="alternate" type="application/rss+xml" title={s.site_name} href="/rss.xml" />
         <link rel="preload" href="/fonts/anek-devanagari.woff2" as="font" type="font/woff2" crossOrigin="" />
         <link rel="preload" href="/fonts/anek-latin.woff2" as="font" type="font/woff2" crossOrigin="" />
-        {p.type === "article" && <link rel="preload" href="/fonts/tiro-devanagari.woff2" as="font" type="font/woff2" crossOrigin="" />}
+        <link rel="preload" href="/fonts/news-devanagari.woff2" as="font" type="font/woff2" crossOrigin="" />
         <link rel="stylesheet" href={asset("/css/site.css")} />
         <script src={asset("/js/theme.js")}></script>
         <script src={asset("/js/site.js")} defer></script>
@@ -81,12 +81,9 @@ export const Page = async (p: PageProps) => {
           <a className="skip" href="#main">सीधे ख़बरों पर जाएं</a>
           {p.type === "article" && <div className="progress" aria-hidden="true"></div>}
           <header className="masthead">
-            <div className="strip"><div className="wrap">
-              <p>{todayHi()}</p>
-              <nav aria-label="साइट के बारे में"><a href="/about">हमारे बारे में</a><a href="/terms">नीति और शर्तें</a><a href="/contact">संपर्क</a></nav>
-            </div></div>
             <div className="bar wrap">
               <Logo name={s.site_name} />
+              <p className="today">{todayHi()}</p>
               <form className="find" action="/search" role="search"><input type="search" name="q" aria-label="ख़बर खोजें" placeholder="ख़बर खोजें" /><button aria-label="खोजें"><Icon name="search" /></button></form>
               <a className="tool only-small" href="/search" aria-label="खोजें"><Icon name="search" /></a>
               <button type="button" className="tool" id="theme" aria-label="हल्का या गहरा रंग चुनें"><Icon name="contrast" /></button>
@@ -144,12 +141,25 @@ export const Unit = ({ title, href, children, className = "" }: { title: ReactNo
   <section className={`unit ${className}`}><Heading href={href}>{title}</Heading>{children}</section>
 );
 
+/** A stretch of the page with its name on a yellow board beside it, like a station's. On a phone the board runs across. */
+export const Stop = ({ name, href, more = "सभी देखें", note, level = 2, children }: { name: string; href?: string; more?: string; note?: ReactNode; level?: 1 | 2; children: ReactNode }) => (
+  <section className="stop">
+    <div className="post">
+      <div className={name.length > 13 ? "board long" : "board"}><H level={level}>{href ? <a href={href}>{name}</a> : name}</H></div>
+      {href && <a className="more" href={href} aria-label={`${name}: ${more}`}>{more}</a>}
+      {note && <div className="note-text">{note}</div>}
+    </div>
+    <div className="stories">{children}</div>
+  </section>
+);
+
 /** The story's own photo or, without one, the section photo that `dress` chose. */
 export const Cover = ({ a, eager }: { a: Row; eager?: boolean }) => {
   const load = { loading: eager ? "eager" : "lazy", fetchPriority: eager ? "high" : undefined } as const;
   return <div className="cover">{a.cover_id ? <img src={`/media/${a.cover_id}`} alt={a.cover_alt} width={a.cover_w} height={a.cover_h} {...load} /> : <img src={`/stock/${a.stock.file}`} alt={a.stock.alt} width="1024" height="576" {...load} />}</div>;
 };
 export const Time = ({ t }: { t: number }) => <time dateTime={new Date(t).toISOString()}>{agoHi(t)}</time>;
+export const Clock = ({ t }: { t: number }) => <time className="clock" dateTime={new Date(t).toISOString()}>{clockHi(t)}</time>;
 export const SaveButton = ({ id, on }: { id: number; on?: boolean }) => <button type="button" className="act" data-save={id} aria-pressed={on ? "true" : "false"}><Icon name="save" /><span>{on ? "सहेजी गई" : "सहेजें"}</span></button>;
 export const ShareButton = ({ a }: { a: Row }) => <button type="button" className="act" data-share={`${config.siteUrl}/news/${a.slug}`} data-title={a.title}><Icon name="share" /><span>शेयर करें</span></button>;
 

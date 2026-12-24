@@ -85,6 +85,9 @@ const fFull = f({ weekday: "long", day: "numeric", month: "long", year: "numeric
 export const dateHi = (t: number) => fDate.format(t);
 export const dateTimeHi = (t: number) => `${fDate.format(t)}, ${fTime.format(t)} बजे`;
 export const todayHi = () => fFull.format(Date.now());
+const fShort = f({ day: "numeric", month: "long" });
+/** For lists in order of time: the clock today, the date before that. */
+export const clockHi = (t: number) => (dayKey(t) === dayKey() ? fTime.format(t) : fShort.format(t));
 export function agoHi(t: number, at = Date.now()): string {
   const m = Math.max(0, Math.round((at - t) / 60000));
   if (m < 1) return "अभी";
