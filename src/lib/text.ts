@@ -56,7 +56,7 @@ export function decodeEntities(s: string): string {
   });
 }
 export function plain(html: string): string {
-  return decodeEntities(html.replace(/<(script|style)[\s\S]*?<\/\1>/gi, " ").replace(/<\/(p|h[1-6]|li|blockquote|div)>|<br\s*\/?>/gi, "\n").replace(/<[^>]+>/g, ""))
+  return decodeEntities(html.replace(/<(script|style)[\s\S]*?<\/\1>/gi, " ").replace(/<\/(p|h[1-6]|li|blockquote|div|td|th|tr)>|<br\s*\/?>/gi, "\n").replace(/<[^>]+>/g, ""))
     .replace(/[ \t\u00a0]+/g, " ").replace(/\s*\n\s*/g, "\n").trim();
 }
 export const escapeHtml = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
@@ -64,14 +64,15 @@ export const escapeHtml = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&
 /** The only HTML that can reach a reader's page passes through here. */
 export function cleanHtml(html: string): string {
   return sanitizeHtml(html, {
-    allowedTags: ["p", "h2", "h3", "ul", "ol", "li", "blockquote", "strong", "b", "em", "i", "u", "s", "a", "br", "hr", "img", "figure", "figcaption"],
-    allowedAttributes: { a: ["href", "rel", "target"], img: ["src", "alt", "title", "width", "height", "loading"] },
+    allowedTags: ["p", "h2", "h3", "ul", "ol", "li", "blockquote", "strong", "b", "em", "i", "u", "s", "a", "br", "hr", "img", "figure", "figcaption", "table", "thead", "tbody", "tr", "th", "td", "iframe"],
+    allowedAttributes: { a: ["href", "rel", "target"], img: ["src", "alt", "title", "width", "height", "loading"], th: ["colspan", "rowspan"], td: ["colspan", "rowspan"], iframe: ["src", "title", "loading", "allowfullscreen"] },
     allowedSchemes: ["http", "https", "mailto"],
     transformTags: {
       a: (tagName, attribs) => ({ tagName, attribs: { href: attribs.href ?? "", ...(/^https?:/.test(attribs.href ?? "") ? { rel: "noopener nofollow" } : {}) } }),
       img: (tagName, attribs) => ({ tagName, attribs: { ...attribs, loading: "lazy" } }),
     },
-    exclusiveFilter: (f) => f.tag === "img" && !/^\/media\/\d+$/.test(f.attribs.src ?? ""),
+    // Photos come only from the media library, and frames only from YouTube's player without tracking cookies.
+    exclusiveFilter: (f) => (f.tag === "img" && !/^\/media\/\d+$/.test(f.attribs.src ?? "")) || (f.tag === "iframe" && !/^https:\/\/www\.youtube-nocookie\.com\/embed\/[\w-]{11}$/.test(f.attribs.src ?? "")),
   });
 }
 

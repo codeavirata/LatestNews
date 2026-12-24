@@ -6,6 +6,7 @@ import { one, settings } from "./db.ts";
 import { createInvite, loadUser, sha } from "./lib/auth.ts";
 import { account } from "./routes/account.tsx";
 import { admin } from "./routes/admin.tsx";
+import { newsroom } from "./routes/newsroom.tsx";
 import { pub } from "./routes/public.tsx";
 import { seo } from "./routes/seo.ts";
 import { workspace } from "./routes/workspace.tsx";
@@ -33,7 +34,7 @@ app.use("*", async (c, next) => {
   if (isHttps) h.set("strict-transport-security", "max-age=31536000");
   // Ads load scripts from many Google hosts, so public pages relax only the script rules, and only while ads are on.
   const ads = !staff && (await settings()).ads_enabled === "1";
-  h.set("content-security-policy", `${ads ? "" : "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; form-action 'self' https://accounts.google.com; "}object-src 'none'; base-uri 'self'; frame-ancestors 'self'`);
+  h.set("content-security-policy", `${ads ? "" : "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; frame-src 'self' https://www.youtube-nocookie.com; form-action 'self' https://accounts.google.com; "}object-src 'none'; base-uri 'self'; frame-ancestors 'self'`);
   if ((h.get("content-type") ?? "").startsWith("text/html")) h.set("cache-control", "private, no-cache");
 });
 
@@ -60,6 +61,7 @@ app.route("/", seo);
 app.use("*", loadUser);
 app.route("/", account);
 app.route("/", workspace);
+app.route("/", newsroom);
 app.route("/", admin);
 app.route("/", pub);
 

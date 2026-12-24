@@ -7,7 +7,7 @@ import { Heading as H } from "@astryxdesign/core/Heading";
 import { Theme } from "@astryxdesign/core/theme";
 import { config } from "../config.ts";
 import { all, categories, settings, type Row } from "../db.ts";
-import { trending } from "../lib/content.ts";
+import { breaking, trending } from "../lib/content.ts";
 import { atLeast } from "../lib/auth.ts";
 import { agoHi, todayHi } from "../lib/text.ts";
 import { khabarTheme } from "../theme/khabar.js";
@@ -36,6 +36,7 @@ export const Page = async (p: PageProps) => {
   const desc = p.description || s.site_description;
   const image = p.image ? config.siteUrl + p.image : `${config.siteUrl}/og.png`;
   const adsOn = p.ads && adsReady(s) && !atLeast(p.user, "writer");
+  const flash = await breaking();
   const here = (path: string) => (p.path === path ? "page" as const : undefined);
   const tabs: [string, string, IconName][] = [["/", "होम", "home"], ["/latest", "ताज़ा", "clock"], ["/trending", "ट्रेंडिंग", "trend"], ["/bookmarks", "सहेजी", "save"], [p.user ? "/account" : "/login", p.user ? "खाता" : "लॉग इन", "user"]];
   const hot = p.rail === false ? [] : (await trending(6)).filter((a) => a.id !== p.article?.id).slice(0, 5);
@@ -96,6 +97,7 @@ export const Page = async (p: PageProps) => {
               <a href="/trending" aria-current={here("/trending")}>ट्रेंडिंग</a>
             </nav>
           </header>
+          {flash && <section className="flash" aria-label="ब्रेकिंग न्यूज़"><div className="wrap"><b>ब्रेकिंग</b>{flash.href ? <a href={flash.href}>{flash.text}</a> : <p>{flash.text}</p>}</div></section>}
           <div className={p.rail === false ? "wrap" : "wrap with-rail"}>
             <main id="main">{p.children}</main>
             {p.rail !== false && (

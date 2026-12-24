@@ -33,7 +33,7 @@ export async function search(q: string, limit = 20, offset = 0): Promise<Row[]> 
   return all(`select ${CARD} ${FROM} join article_fts f on f.rowid=a.id where a.status='published' and article_fts match ?
     order by bm25(article_fts,8,4,1,4), a.published_at desc limit ? offset ?`, terms.map((t) => `"${t}"*`).join(" "), limit, offset);
 }
-async function reindex(id: number) {
+export async function reindex(id: number) {
   await run("delete from article_fts where rowid=?", id);
   const a = await one("select title,dek,body,tags from articles where id=?", id);
   if (a) await run("insert into article_fts(rowid,title,dek,body,tags) values(?,?,?,?,?)", id, fold(a.title), fold(a.dek), fold(plain(a.body)), fold(parseList(a.tags).join(" ")));
@@ -74,14 +74,17 @@ export async function createArticle(i: ArticleInput, extra: { status?: string; o
 /** Saves edits. Returns null when someone else saved a newer version first. */
 export async function saveArticle(id: number, i: ArticleInput, version: number, userId: number | null): Promise<number | null> {
   const a = norm(i);
-  const old = await one("select published_at, slug from articles where id=?", id);
+  const old = await one("select published_at, slug, status, featured from articles where id=?", id);
   if (!old) return null;
+  // The composer only switches the lead on and off. Other places on the home page are set on their own page.
+  if (!a.featured && old.featured > 1) a.featured = old.featured;
   // The address is fixed once an article has been public, so links keep working.
-  const slug = old.published_at ? old.slug : await uniqueSlug(i.slug || a.title, id);
+  const slug = old.published_at ? old.slug : (i.slug || a.title) ? await uniqueSlug(i.slug || a.title, id) : old.slug;
   const r = await run(`update articles set slug=?,title=?,dek=?,body=?,key_points=?,category=?,series_id=?,author_id=?,cover_id=?,tags=?,seo_title=?,seo_description=?,no_ads=?,featured=?,
     version=version+1,updated_at=? where id=? and version=?`,
     slug, a.title, a.dek, a.body, a.key_points, a.category, a.series_id, a.author_id, a.cover_id, a.tags, a.seo_title, a.seo_description, a.no_ads, a.featured, now(), id, version);
   if (!r.changes) return null;
+  if (a.featured === 1 && old.status === "published") await onlyLead(id);
   const last = await one("select id,user_id,created_at,label from versions where article_id=? order by id desc limit 1", id);
   // Autosaves within ten minutes by one person share one history entry.
   if (last && last.label === "" && last.user_id === userId && now() - last.created_at < 10 * 60e3) await run("delete from versions where id=?", last.id);
@@ -89,6 +92,34 @@ export async function saveArticle(id: number, i: ArticleInput, version: number, 
   await reindex(id);
   return version + 1;
 }
+const onlyLead = (id: number) => run("update articles set featured=0 where id<>? and featured=1", id);
+/** Removes an article with everything that hangs on it. */
+export async function removeArticle(id: number) {
+  await run("delete from article_fts where rowid=?", id);
+  await run("update clusters set status='dismissed', article_id=null where article_id=?", id);
+  await run("update assignments set article_id=null where article_id=?", id);
+  for (const t of ["versions", "corrections", "bookmarks", "views", "notes", "editing"]) await run(`delete from ${t} where article_id=?`, id);
+  await run("delete from articles where id=?", id);
+}
+export async function unpublish(id: number, userId: number | null) {
+  await run("update articles set status='archived',featured=0,review_note='',publish_at=null,updated_at=?,version=version+1 where id=? and status='published'", now(), id);
+  await audit(userId, "article.unpublish", `article:${id}`);
+}
+
+/** Stories an editor placed at the top of the home page, in order. The first one leads. */
+export const pinned = async () => (await all("select id from articles where featured>0 and status='published' order by featured, published_at desc")).map((r) => Number(r.id));
+export async function setPinned(ids: number[]) {
+  await run("update articles set featured=0 where featured>0 and status='published'");
+  for (const [i, id] of [...new Set(ids)].slice(0, 9).entries()) await run("update articles set featured=? where id=? and status='published'", i + 1, id);
+}
+/** The breaking news line, or nothing once its time is over. */
+export async function breaking(): Promise<{ text: string; href: string } | null> {
+  const s = await settings();
+  if (!s.breaking_text || Number(s.breaking_until) < now()) return null;
+  const a = Number(s.breaking_article) ? await one("select slug from articles where id=? and status='published'", Number(s.breaking_article)) : null;
+  return { text: s.breaking_text, href: a ? `/news/${a.slug}` : "" };
+}
+
 export async function snapshot(id: number, userId: number | null, label: string) {
   const a = await one("select title,dek,body,key_points,category,tags,seo_title,seo_description,cover_id from articles where id=?", id);
   await run("insert into versions(article_id,user_id,label,snapshot,created_at) values(?,?,?,?,?)", id, userId, label, JSON.stringify(a), now());
@@ -141,6 +172,8 @@ export async function publish(id: number, userId: number | null, how = "publish"
   if (why.length) return why;
   const t = now();
   await run("update articles set status='published', published_at=coalesce(published_at,?), updated_at=?, publish_at=null, reviewer_id=coalesce(?,reviewer_id), review_note='', version=version+1 where id=?", t, t, userId, id);
+  if ((await one("select featured from articles where id=?", id))!.featured === 1) await onlyLead(id);
+  await run("update assignments set done=1 where article_id=?", id);
   await snapshot(id, userId, "Published");
   await reindex(id);
   await audit(userId, `article.${how}`, `article:${id}`);

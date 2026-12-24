@@ -10,7 +10,7 @@ import { Token } from "@astryxdesign/core/Token";
 import { all, categories, now, one, run, settings, type Row } from "../db.ts";
 import { config } from "../config.ts";
 import type { Env } from "../types.ts";
-import { countPublished, fullArticle, listPublished, search, trending } from "../lib/content.ts";
+import { countPublished, fullArticle, listPublished, pinned, search, trending } from "../lib/content.ts";
 import { clientIp, limited, token, validEmail } from "../lib/auth.ts";
 import { mailLayout, sendMail } from "../lib/email.ts";
 import { clip, dateTimeHi, dayKey, parseList, plain, readMinutes, words } from "../lib/text.ts";
@@ -28,10 +28,10 @@ const paged = (base: string, page: number) => (page > 1 ? `${base}?page=${page}`
 pub.get("/", async (c) => {
   const user = c.get("user");
   const cats = await categories();
-  const pinned = await listPublished("a.featured=1", [], 1);
+  const order = await pinned();
+  const top = (await listPublished("a.featured>0", [], 20)).sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
   const recent = await listPublished("1=1", [], 12);
-  const lead = pinned[0] ?? recent[0];
-  const rest = recent.filter((a) => a.id !== lead?.id);
+  const [lead, ...rest] = [...top, ...recent.filter((a) => !order.includes(a.id))];
   const next = rest.slice(0, 2), latest = rest.slice(2, 9);
   const used = new Set([lead, ...next].map((a) => a?.id));
   const blocks: { cat: Row; items: Row[] }[] = [];
@@ -144,7 +144,8 @@ export async function articlePage(c: Context<Env>, a: Row, preview = false) {
   const url = `${config.siteUrl}/news/${a.slug}`;
   const updated = a.updated_at - a.published_at > 5 * 60e3;
   // The ad sits after the fourth paragraph of longer articles only, never inside a list or quote.
-  const ps = [...a.body.matchAll(/<\/p>(?=<(p|h2))/g)];
+  const open = (at: number) => { const t = a.body.slice(0, at), n = (r: RegExp) => (t.match(r) ?? []).length; return n(/<(ul|ol|blockquote|table)\b/g) > n(/<\/(ul|ol|blockquote|table)>/g); };
+  const ps = [...a.body.matchAll(/<\/p>(?=<(p|h2))/g)].filter((m) => !open(m.index!));
   const cut = words(plain(a.body)).length > 220 && ps.length > 5 ? ps[3].index! + 4 : a.body.length;
   const ads = !a.no_ads && !preview;
   return page(c, <Page title={a.title} description={a.seo_description || a.dek || clip(plain(a.body), 155)} path={`/news/${a.slug}`} user={user} type="article" article={a} section={a.category} ads={ads} noindex={preview}
@@ -325,7 +326,7 @@ const INFO: Record<string, { title: string; body: (s: Record<string, string>) =>
     <h2>पढ़ने के आंकड़े</h2><p>हम गिनते हैं कि कौन-सा पन्ना कितनी बार पढ़ा गया और पाठक किस वेबसाइट से आए। इन आंकड़ों में आपका नाम, IP पता या कोई पहचान नहीं रखी जाती।</p>
     <h2>कुकी</h2><p>लॉग इन करने पर एक ज़रूरी कुकी लगती है। बिना खाते के सहेजी ख़बरें और रंग की पसंद आपके ब्राउज़र में ही रहती हैं।</p>
     {s.ads_enabled === "1" && <p>हम Google AdSense के विज्ञापन दिखाते हैं। Google और उसके साझेदार आपकी इस और दूसरी वेबसाइटों की यात्राओं के आधार पर विज्ञापन दिखाने के लिए कुकी इस्तेमाल करते हैं। निजी पसंद वाले विज्ञापन आप <a href="https://adssettings.google.com">Google की विज्ञापन सेटिंग</a> में बंद कर सकते हैं। <a href="https://policies.google.com/technologies/partner-sites">Google डेटा का इस्तेमाल कैसे करता है</a></p>}
-    <h2>दूसरी सेवाएं</h2><p>Google से लॉग इन करने पर Google हमें आपका नाम और ईमेल देता है। हम पाठकों की जानकारी AI सेवाओं को नहीं भेजते और किसी को नहीं बेचते।</p>
+    <h2>दूसरी सेवाएं</h2><p>कुछ ख़बरों में YouTube का वीडियो होता है। ऐसा पन्ना खोलने पर आपका ब्राउज़र YouTube से जुड़ता है।</p><p>Google से लॉग इन करने पर Google हमें आपका नाम और ईमेल देता है। हम पाठकों की जानकारी AI सेवाओं को नहीं भेजते और किसी को नहीं बेचते।</p>
     <h2>आपका अधिकार</h2><p>आप <a href="/account">खाता पन्ने</a> से अपनी जानकारी बदल, डाउनलोड या मिटा सकते हैं।{s.contact_email && <> सवाल हो तो {s.contact_email} पर लिखें।</>}</p></> },
   terms: { title: "शर्तें", body: (s) => <>
     <h2>साइट का इस्तेमाल</h2><p>{s.site_name} पढ़ना मुफ़्त है। साइट को नुकसान पहुंचाने या किसी और के खाते में घुसने की कोशिश न करें।</p>
