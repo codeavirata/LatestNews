@@ -3,7 +3,8 @@ import { dimensions, sniff } from "../lib/images.ts";
 import { clip, plain, decodeEntities } from "../lib/text.ts";
 import type { PageImage } from "./feeds.ts";
 import { apiJson, politeImage } from "./fetch.ts";
-import { callJson, type Part } from "./gemini.ts";
+import { callJson } from "./ai.ts";
+import type { Part } from "./gemini.ts";
 
 /* Photos an article may use: pictures inside a government release, and government pictures on Wikimedia Commons.
    Both may be reused when the source is named, so every photo keeps its credit and a link. Outlets' photos are never touched. */

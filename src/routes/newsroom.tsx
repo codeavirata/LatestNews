@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { Hono } from "hono";
 import { agentRunning } from "../agent/run.ts";
-import { config } from "../config.ts";
+import { hasAi, inUse } from "../agent/ai.ts";
 import { all, audit, categories, now, one, run, setSetting, settings, type Row } from "../db.ts";
 import type { Env } from "../types.ts";
 import { atLeast, requireRole } from "../lib/auth.ts";
@@ -34,7 +34,7 @@ const DID: Record<string, string> = { "article.publish": "published", "article.u
 async function setup(): Promise<{ label: string; done: boolean; href: string; how: string }[]> {
   const s = await settings(), samples = await count("from articles where is_sample=1"), real = await count("from articles where is_sample=0 and status='published'");
   return [
-    { label: "Add the Gemini key", done: !!config.geminiKey, href: "/admin/agent", how: "GEMINI_API_KEY, on the server" },
+    { label: "Add an AI key", done: hasAi(), href: "/admin/agent", how: "ANTHROPIC_API_KEY or GEMINI_API_KEY, on the server" },
     { label: "Set up email", done: emailReady(), href: "/admin/email", how: "SMTP_URL and MAIL_FROM, on the server. Readers cannot sign up without it." },
     { label: "Name the publisher and a contact email", done: !!s.publisher_name && !!s.contact_email, href: "/admin/settings", how: "In Settings" },
     { label: "Name a grievance officer", done: !!s.grievance_name && !!s.grievance_email, href: "/admin/settings", how: "In Settings" },
@@ -128,7 +128,7 @@ newsroom.get("/workspace", async (c) => {
             <ul className="plain runs">
               <li><div><b>News agent</b> <span className={s.agent_enabled === "1" ? "on" : "off"}>{s.agent_enabled === "1" ? "On" : "Off"}</span><span className="soft">{s.agent_enabled === "1" ? `Looks for news every ${s.agent_interval_min} minutes.` : "Works only when you ask it to."} {run ? `Last time: ${brief(run.started_at)}, ${many(run.drafted, "draft")}.` : ""}</span></div><a href="/admin/agent" aria-label="Change the news agent">Change</a></li>
               <li><div><b>Auto-publish</b> <span className={auto[0] === "Off" ? "off" : "on"}>{auto[0]}</span><span className="soft">{auto[1]}</span></div><a href="/admin/autopublish" aria-label="Change auto-publish">Change</a></li>
-              <li><div><b>AI model</b><span className="soft">{s.agent_model_write}</span></div><a href="/admin/agent#model" aria-label="Change the AI model">Change</a></li>
+              <li><div><b>AI model</b><span className="soft">{hasAi() ? `${inUse(s).name} writes the drafts.` : "No AI has a key yet, so none can write."}</span></div><a href="/admin/agent#model" aria-label="Change the AI model">Change</a></li>
             </ul></Part>}
         </div>
       </div>

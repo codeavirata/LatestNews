@@ -4,7 +4,7 @@ import { sniff } from "../lib/images.ts";
 import { all, audit, categories, now, one, run, settings, type Row } from "../db.ts";
 import type { Env } from "../types.ts";
 import { atLeast, limited, requireRole } from "../lib/auth.ts";
-import { config } from "../config.ts";
+import { hasAi, usesClaude } from "../agent/ai.ts";
 import { agentRunning, later, redraft } from "../agent/run.ts";
 import { DONE, rewording, startReword } from "../agent/reword.ts";
 import { assist, canAssist } from "../agent/assist.ts";
@@ -196,7 +196,7 @@ workspace.get("/workspace/edit/:id", async (c) => {
           {items.length > 0 && <Box title="Sources and checks" open={k.tooClose || !heads} note={k.tooClose ? <span className="bad">Reword first</span> : doubts ? `${doubts} to check` : "All good"}>
             {k.similarity && <p className={k.tooClose ? "bad" : "good"}>{k.tooClose ? "Too close to a source. It cannot be published until these passages are reworded." : "The wording is different enough from every source."}</p>}
             {k.tooClose && <ul lang="hi">{(k.passages?.length ? k.passages : [k.similarity.passage]).map((t: string) => <li key={t}>{t} <button type="button" className="quiet" data-find={t} lang="en">Show in text</button></li>)}</ul>}
-            {!["published", "scheduled"].includes(a.status) && !k.cleared && config.geminiKey && <div id="reword-box" hidden={!k.tooClose}><button type="button" id="reword">Reword close passages</button><p className="soft">Gemini rephrases only the passages that match a source, and keeps names, numbers and facts. It tries several times by itself, for up to four minutes. The old text stays under Older versions.</p></div>}
+            {!["published", "scheduled"].includes(a.status) && !k.cleared && hasAi() && <div id="reword-box" hidden={!k.tooClose}><button type="button" id="reword">Reword close passages</button><p className="soft">The AI rephrases only the passages that match a source, and keeps names, numbers and facts. It tries several times by itself, for up to four minutes. The old text stays under Older versions.</p></div>}
             {k.numbers?.length > 0 && <p className="warn">These numbers are in no report: {k.numbers.join(", ")}. Check each one.</p>}
             {extra.flags?.length > 0 && <p className="warn">Sensitive subject: {extra.flags.join(", ").replace(/_/g, " ")}.</p>}
             {extra.disagreements?.length > 0 && <><p><b>Reports disagree on</b></p><ul lang="hi">{extra.disagreements.map((d: string) => <li>{d}</li>)}</ul></>}
@@ -209,16 +209,16 @@ workspace.get("/workspace/edit/:id", async (c) => {
             {k.cleared && <p className="soft">The text of these reports has been deleted, so the checks are from before that. Open the links to compare.</p>}
             {k.similarity && <p className="soft">Longest matching run: {k.similarity.longestRun} words. Overlap: {k.similarity.overlapPct}%.</p>}
             <button type="button" className="quiet" id="recheck">Save and check again</button>
-            {a.origin === "ai" && ["draft", "review"].includes(a.status) && !k.cleared && <form method="post" action={`/workspace/edit/${a.id}/rewrite`}><button className="quiet" disabled={!config.geminiKey}>Write this story again</button><p className="soft">Reads every report again and makes a new draft, which can take a few minutes. This one moves to the archive.</p></form>}
+            {a.origin === "ai" && ["draft", "review"].includes(a.status) && !k.cleared && <form method="post" action={`/workspace/edit/${a.id}/rewrite`}><button className="quiet" disabled={!hasAi()}>Write this story again</button><p className="soft">Reads every report again and makes a new draft, which can take a few minutes. This one moves to the archive.</p></form>}
           </Box>}
           {heads && <Box title="Headlines to choose from" open={!k.tooClose} note={Math.min(3, extra.headlines.length)}>
             {extra.headlines.slice(0, 3).map((h: string, i: number) => <div className="idea" key={i}><span className="soft">{["Sharp and direct", "Angle", "For search"][i]}</span><p lang="hi">{h}</p><button type="button" className="quiet" data-headline={h}>Use this</button></div>)}
           </Box>}
           <Box title="Ask AI for help">
-            {config.geminiKey ? <><p className="soft">Nothing changes until you press Use.</p>
+            {hasAi() ? <><p className="soft">Nothing changes until you press Use.</p>
               <div className="asks"><button type="button" className="quiet" data-assist="headlines">Suggest headlines</button><button type="button" className="quiet" data-assist="summary">Suggest a summary and key points</button><button type="button" className="quiet" data-assist="search">Suggest tags and Google text</button></div>
               <div id="assist" role="status"></div>
-              <p className="soft">The text goes to Google Gemini, and on its free plan Google may use it, so leave out anything confidential.</p></> : <p className="soft">Available once the Gemini key is set on the server.</p>}
+              <p className="soft">The text goes to {usesClaude(await settings()) ? "Claude, made by Anthropic" : "Google Gemini, and on its free plan Google may use it"}, so leave out anything confidential.</p></> : <p className="soft">Available once an AI key is set on the server.</p>}
           </Box>
           <Box title="Key points and tags">
             <div className="field"><label htmlFor="points">Key points, one per line</label><textarea id="points" lang="hi" rows={4} defaultValue={parseList(a.key_points).join("\n")} /><span className="soft">Shown in a box above the story.</span></div>
@@ -307,7 +307,7 @@ workspace.post("/workspace/edit/:id/rewrite", requireRole("editor"), async (c) =
   if (agentRunning()) return go(c, "/admin/agent", "", "Wait until the current run ends.");
   const u = c.get("user")!;
   later(() => redraft(id, u.id), (why) => run("update articles set review_note=? where id=?", `Not written again: ${why}`, id));
-  return go(c, here, "Gemini is writing this story again. In a few minutes the new draft is under Review. If it does not work out, the reason appears here.");
+  return go(c, here, "The AI is writing this story again. In a few minutes the new draft is under Review. If it does not work out, the reason appears here.");
 });
 workspace.post("/workspace/api/:id/:act", async (c) => {
   const u = c.get("user")!, a = await load(c), b = ((await c.req.json().catch(() => null)) ?? {}) as any, act = c.req.param("act"), editor = atLeast(u, "editor");
@@ -317,7 +317,7 @@ workspace.post("/workspace/api/:id/:act", async (c) => {
   if (["publish", "schedule", "submit"].includes(act) && Number(b.version) !== a.version) return no("This article changed since you opened it. Reload and look again.", 409);
   const set = async (status: string, note = "") => { await run("update articles set status=?,review_note=?,publish_at=null,updated_at=?,version=version+1 where id=?", status, note, now(), a.id); await audit(u.id, `article.${act}`, `article:${a.id}`, note); };
   if (act === "reword") {
-    if (!config.geminiKey) return no("No Gemini key on the server yet.");
+    if (!hasAi()) return no("No AI key on the server yet.");
     if (Number(b.version) !== a.version) return no("This article changed since you opened it. Reload and look again.", 409);
     if (rewording.get(a.id) !== "") startReword(a.id, u.id);
     return c.json({ started: true });

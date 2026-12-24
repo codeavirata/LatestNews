@@ -1,8 +1,8 @@
 import { background } from "#platform";
-import { audit, one, run, settings } from "../db.ts";
+import { audit, one, run } from "../db.ts";
 import { comparable, isClose, runChecks, saveArticle, type Comparable } from "../lib/content.ts";
 import { escapeHtml, matches, parseList, plain, similarity, words } from "../lib/text.ts";
-import { callJson } from "./gemini.ts";
+import { aiName, aiSettings, callJson } from "./ai.ts";
 
 const SMALL = ["शून्य", "एक", "दो", "तीन", "चार", "पांच", "छह", "सात", "आठ", "नौ", "दस"].map((w) => words(w)[0]);
 /** The figures in a text that another version lacks. Small ones may be spelled out. */
@@ -11,11 +11,11 @@ const missing = (from: string, to: string) => { const have = new Set(words(to).f
 export const cleanNames = (list: unknown): string[] => [...new Set((Array.isArray(list) ? list : []).map((n) => plain(String(n)).trim()).filter((n) => { const w = words(n); return w.length > 0 && w.length <= 6 && !w.some((x) => /^(ने|को|है|हैं|था|थी|थे|गया|गई|गए|किया|कहा|कि|और)$/.test(x)); }))].slice(0, 80);
 
 /**
- * Has Gemini rephrase every piece of text that runs too close to an outlet, until the copy check passes.
+ * Has the AI rephrase every piece of text that runs too close to an outlet, until the copy check passes.
  * Two rounds with the reading model, then `strong` rounds with the writing model. Other pieces stay as they are.
  */
 export async function rewordClose(texts: string[], src: Comparable, known: string[], strong = 2): Promise<{ texts: string[]; names: string[]; changed: number }> {
-  const s = await settings(), out = [...texts], touched = new Set<number>(), refused = new Map<number, string>();
+  const s = await aiSettings(), out = [...texts], touched = new Set<number>(), refused = new Map<number, string>();
   let names = known;
   for (let round = 0; round < 2 + strong; round++) {
     if (!isClose(similarity(out.join(". "), src.outlets, names), s)) break;
@@ -75,5 +75,5 @@ export async function rewordArticle(id: number, userId: number): Promise<string>
     await audit(userId, "article.reword", `article:${id}`, `${r.changed} passages`);
   }
   const now = await runChecks(id);
-  return now.tooClose ? `Gemini tried several times, but ${now.passages?.length === 1 ? "one passage is" : `${now.passages?.length ?? "some"} passages are`} still too close to a source. They are listed under Sources and checks. Rewrite them, or press "Write this story again".` : "";
+  return now.tooClose ? `${aiName(await aiSettings())} tried several times, but ${now.passages?.length === 1 ? "one passage is" : `${now.passages?.length ?? "some"} passages are`} still too close to a source. They are listed under Sources and checks. Rewrite them, or press "Write this story again".` : "";
 }

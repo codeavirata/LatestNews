@@ -1,6 +1,5 @@
-import { settings } from "../db.ts";
 import { clip, plain, slugify } from "../lib/text.ts";
-import { callJson } from "./gemini.ts";
+import { aiSettings, callJson } from "./ai.ts";
 
 const str = { type: "STRING" }, strs = { type: "ARRAY", items: str };
 const object = (properties: Record<string, object>) => ({ type: "OBJECT", required: Object.keys(properties), properties });
@@ -17,7 +16,7 @@ Write plain spoken-standard Hindi in Devanagari, except where English is asked f
 
 export const canAssist = (kind: string) => Object.hasOwn(ASKS, kind);
 export async function assist(kind: string, a: { title: string; dek: string; body: string }): Promise<Record<string, string | string[]>> {
-  const s = await settings(), { ask, schema } = ASKS[kind];
+  const s = await aiSettings(), { ask, schema } = ASKS[kind];
   const text = `<article>\n${a.title}\n${a.dek}\n\n${plain(a.body).slice(0, 12000)}\n</article>`;
   const r = await callJson<Record<string, any>>(s.agent_model_facts, `${RULES}\n${ask}`, text, schema, Number(s.agent_daily_calls_facts));
   const line = (v: unknown, n: number) => clip(plain(String(v ?? "")), n), lines = (v: unknown, n: number, max: number) => (Array.isArray(v) ? v : []).map((x) => line(x, n)).filter(Boolean).slice(0, max);

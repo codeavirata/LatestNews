@@ -2,15 +2,17 @@ import { config } from "../config.ts";
 import { one, run } from "../db.ts";
 
 export class QuotaError extends Error {}
+/** How hard the model should think. "high" leaves Gemini at its own default. */
+export type Effort = "low" | "medium" | "high";
 /** Text, or a picture as base64. */
 export type Part = { text: string } | { inlineData: { mimeType: string; data: string } };
 
 /** Google's daily quota resets at midnight Pacific time. */
-const quotaDay = () => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Los_Angeles" }).format(Date.now());
+export const quotaDay = () => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Los_Angeles" }).format(Date.now());
 export const usedToday = async (model: string) => Number((await one("select calls from ai_usage where day=? and model=?", quotaDay(), model))?.calls ?? 0);
 
 /** Asks Gemini for JSON. Google advises against setting a temperature for Gemini 3. The Lite model hardly thinks unless `thinking` asks it to. */
-export async function callJson<T>(model: string, system: string, user: string | Part[], schema: object, dailyCap: number, thinking?: "low" | "medium"): Promise<T> {
+export async function askGemini<T>(model: string, system: string, user: string | Part[], schema: object, dailyCap: number, thinking?: Effort): Promise<T> {
   if (!config.geminiKey) throw new QuotaError("GEMINI_API_KEY is not set");
   if ((await usedToday(model)) >= dailyCap) throw new QuotaError(`Daily limit of ${dailyCap} calls reached for ${model}`);
   await run("insert into ai_usage(day,model,calls) values(?,?,1) on conflict(day,model) do update set calls=calls+1", quotaDay(), model);
@@ -20,7 +22,7 @@ export async function callJson<T>(model: string, system: string, user: string | 
     body: JSON.stringify({
       systemInstruction: { parts: [{ text: system }] },
       contents: [{ role: "user", parts: typeof user === "string" ? [{ text: user }] : user }],
-      generationConfig: { responseMimeType: "application/json", responseSchema: schema, maxOutputTokens: 32768, ...(thinking && /^gemini-[3-9]/.test(model) ? { thinkingConfig: { thinkingLevel: thinking } } : {}) },
+      generationConfig: { responseMimeType: "application/json", responseSchema: schema, maxOutputTokens: 32768, ...(thinking && thinking !== "high" && /^gemini-[3-9]/.test(model) ? { thinkingConfig: { thinkingLevel: thinking } } : {}) },
     }),
   });
   let res = await ask();

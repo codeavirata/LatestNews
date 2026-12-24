@@ -253,7 +253,7 @@ function start() {
     const stop = (why: string) => { say(why, true); b.disabled = false; b.textContent = "Reword close passages"; };
     if (!(await save())) return stop("Not saved. Check your connection and try again.");
     let r = await send("reword", { version: st.version }); if (r.error) return stop(r.error);
-    say("Gemini is rewording. Please do not edit until it is done."); let lost = 0;
+    say("The AI is rewording. Please do not edit until it is done."); let lost = 0;
     for (;;) { await new Promise((f) => setTimeout(f, 4000)); r = await send("reworded", {}); if (r.go) { dirty = false; location.href = r.go; return; } if (r.error && ++lost > 5) return stop(r.error); }
   });
   on("#publish", () => {

@@ -8,6 +8,8 @@ export const config = {
   adminEmail: (env.ADMIN_EMAIL || "").trim().toLowerCase(),
   geminiKey: env.GEMINI_API_KEY || "",
   geminiBase: env.GEMINI_BASE_URL || "https://generativelanguage.googleapis.com/v1beta",
+  claudeKey: env.ANTHROPIC_API_KEY || "",
+  claudeBase: env.ANTHROPIC_BASE_URL || "https://api.anthropic.com",
   googleClientId: env.GOOGLE_CLIENT_ID || "",
   googleClientSecret: env.GOOGLE_CLIENT_SECRET || "",
   smtpUrl: env.SMTP_URL || "",
