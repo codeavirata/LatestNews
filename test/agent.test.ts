@@ -27,7 +27,7 @@ const seen: any[] = [];
 let reword: ((t: string) => string) | null = null, groups: string[] = [], copy = false, status = 200, doubt = false, flags: string[] = [];
 /** A PNG header is all the site reads to learn a picture's size. */
 const png = (w: number, h: number) => { const b = Buffer.alloc(64); Buffer.from([0x89, 0x50, 0x4e, 0x47, 13, 10, 26, 10]).copy(b); b.writeUInt32BE(w, 16); b.writeUInt32BE(h, 20); return b; };
-const release = `<html><img src="/WriteReadData/specificdocs/photo/banner.png"><h2>पोलावरम बांध को मंज़ूरी</h2><div>प्रविष्टि तिथि: ${new Date(Date.now() + 5.5 * 3600e3).toUTCString().replace(/^\w+, (\d+) (\w+) (\d+) .*/, (_m, d, m, y) => `${+d} ${m.toUpperCase()} ${y}`)} 12:05AM by PIB Delhi</div>
+const release = `<html><img src="/WriteReadData/specificdocs/photo/banner.png"><h2>पोलावरम बांध को मंज़ूरी</h2><div>प्रविष्टि तिथि: ${new Date(Date.now() + 4.5 * 3600e3).toUTCString().replace(/^\w+, (\d+) (\w+) (\d+) (\d+):(\d+).*/, (_m, d, m, y, h, min) => `${+d} ${m.toUpperCase()} ${y} ${h % 12 || 12}:${min}${h < 12 ? "AM" : "PM"}`)} by PIB Delhi</div>
  <p>जल मंत्रालय ने पोलावरम बांध के अगले चरण को मंज़ूरी दी है और इस पर 900 करोड़ रुपये ख़र्च होंगे।</p><p><img src="/WriteReadData/userfiles/image/small.png"><img alt="बांध का दृश्य" src="/WriteReadData/userfiles/image/dam.png"></p><p>काम 18 महीने में पूरा होगा।</p><p>***</p><p>PU</p><span>(रिलीज़ आईडी: 1)</span><img src="/WriteReadData/userfiles/image/after.png"></html>`;
 const server = createServer((req, res) => {
   const base = `http://localhost:${(server.address() as AddressInfo).port}`;
@@ -183,10 +183,12 @@ test("one event told in different words ends up under one headline", async () =>
   const left = (await all(`select id,outlets from clusters where id in (${[a, b, c, d].join()})`)); assert.equal(left.length, 3); assert.equal(left.find((x) => x.id === a || x.id === b)!.outlets, 2);
   assert.equal((await one("select count(*) n from items where cluster_id in (?,?)", a, b))!.n, 2);
 });
-test("collected reports are deleted after a day, articles stay, and old links do not come back", async () => {
+test("collected reports are deleted after 20 hours, articles stay, and old links do not come back", async () => {
   const art = (await one("select id,cluster_id,checks from articles where origin='ai' and title like '%पुल%'"))!, links = (await all("select url from items where cluster_id=?", art.cluster_id)).length;
   await tick(); assert.ok((await one("select count(*) n from items where body<>'' or summary<>''"))!.n > 3);
-  await run("update items set fetched_at=?", now() - 25 * 3600e3); await tick();
+  // The source's own time counts, even for a report collected just now. Undated skips have none.
+  await run("update items set published_at=? where published_at>0", now() - 19 * 3600e3); await tick(); assert.ok((await one("select count(*) n from items where body<>'' or summary<>''"))!.n > 3);
+  await run("update items set published_at=? where published_at>0", now() - 21 * 3600e3); await run("update items set fetched_at=? where published_at=0", now() - 21 * 3600e3); await tick();
   assert.equal((await one("select count(*) n from items where body<>'' or summary<>'' or images<>'[]'"))!.n, 0);
   assert.equal((await one("select count(*) n from items where cluster_id not in (select id from clusters where article_id is not null)"))!.n, 0); assert.equal((await one("select count(*) n from clusters where article_id is null"))!.n, 0);
   assert.equal((await all("select url from items where cluster_id=? and title<>''", art.cluster_id)).length, links); assert.ok(await one("select 1 from articles where id=?", art.id));
@@ -198,7 +200,7 @@ test("collected reports are deleted after a day, articles stay, and old links do
 });
 test("the daily limit stops calls to Gemini", async () => {
   await setSetting("agent_daily_calls", "1"); await setSetting("agent_daily_calls_facts", "1"); await setSetting("autopublish", "0"); const n = seen.length;
-  const c = (await one("select cluster_id from articles where origin='ai' and title like '%पुल%' order by (select count(*) from items i where i.cluster_id=articles.cluster_id) desc"))!.cluster_id; await run("delete from articles where cluster_id=?", c); await run("update clusters set status='new',article_id=null where id=?", c);
+  const c = (await one("select cluster_id from articles where origin='ai' and title like '%पुल%' order by (select count(*) from items i where i.cluster_id=articles.cluster_id) desc"))!.cluster_id; await run("delete from articles where cluster_id=?", c); await run("update clusters set status='new',article_id=null where id=?", c); await run("update items set published_at=? where cluster_id=?", now(), c);
   await runAgent("test"); assert.equal(seen.length, n); assert.match((await one("select log from agent_runs order by id desc"))!.log, /Daily limit/);
 });
 test("a run can be stopped, shows what it does, and one that died does not block the next", async () => {
@@ -240,4 +242,20 @@ test("auto-publish holds an article without its subheadline or key numbers", asy
   assert.deepEqual(await missing(), []);
   await run("update articles set dek='',key_points='[]' where id=?", a.id); assert.deepEqual(await missing(), ["Missing: subheadline, key numbers"]);
   await run("update articles set dek=?,key_points=? where id=?", a.dek, a.key_points, a.id);
+});
+test("news older than 20 hours is not collected, written or auto-published", async () => {
+  const { fetchFeed, parseFeed } = await import("../src/agent/feeds.ts"), { draftCluster, windowOf } = await import("../src/agent/run.ts"), { reasonsToHold } = await import("../src/agent/auto.ts"), { settings } = await import("../src/db.ts");
+  assert.equal(windowOf(await settings()), 20 * 3600e3);
+  const item = (h: number) => `<item><title>ख़बर ${h} घंटे पुरानी</title><link>https://x/old-${h}</link><pubDate>${new Date(now() - h * 3600e3).toUTCString()}</pubDate></item>`, before = feeds.a; feeds.a = item(19) + item(21);
+  await fetchFeed((await one("select * from feeds where outlet='संस्था a'"))!, windowOf(await settings())); feeds.a = before; assert.equal(parseFeed(`<rss><channel>${item(21)}</channel></rss>`).length, 1);
+  assert.deepEqual((await all("select url from items where url like 'https://x/old-%'")).map((r) => r.url), ["https://x/old-19"]);
+  const { id } = await run("insert into clusters(title,outlets,created_at,updated_at) values('पुरानी',3,?,?)", now(), now());
+  for (const n of [1, 2, 3]) await run("insert into items(feed_id,outlet,url,title,published_at,fetched_at,cluster_id) values((select min(id) from feeds),?,?,'पुरानी',?,?,?)", `o${n}`, `https://x/stale-${n}`, now() - 21 * 3600e3, now(), id);
+  assert.match((await draftCluster(id)).reason!, /more than 20 hours old/);
+  // A waiting article counts from its newest report, not from later ones on the same story.
+  const a = (await one("select id from articles where origin='ai' order by id desc"))!, old = async () => (await reasonsToHold(a.id, await settings())).some((r) => r.includes("20 hours old"));
+  await run("update articles set cluster_id=?,created_at=? where id=?", id, now() + 1000, a.id); assert.equal(await old(), true);
+  await run("update items set published_at=? where url='https://x/stale-2'", now() - 3600e3); assert.equal(await old(), false);
+  await run("update items set fetched_at=? where url='https://x/stale-2'", now() + 60e3); assert.equal(await old(), true);
+  assert.ok(!(await blockers(a.id)).join().includes("old"));
 });
