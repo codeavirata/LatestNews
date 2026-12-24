@@ -127,6 +127,9 @@ workspace.get("/workspace/edit/:id", async (c) => {
           <p id="count" className="soft" lang="en"></p>
         </section>
         <aside className="panel">
+          {extra.headlines?.length > 1 && !a.published_at && <details open><summary>Headlines to choose from</summary>
+            {extra.headlines.slice(0, 3).map((h: string, i: number) => <div className="idea" key={i}><span className="soft">{["Sharp and direct", "Angle", "For search"][i]}</span><p lang="hi">{h}</p><button type="button" className="quiet" data-headline={h}>Use</button></div>)}
+          </details>}
           {items.length > 0 && <details open><summary>Sources and checks</summary>
             <p className="soft">For editors only. Compare the facts with these reports.</p>
             <ul className="plain" lang="hi">{items.map((i) => <li><a href={i.url} target="_blank" rel="noopener noreferrer"><b>{i.outlet}</b> {i.title}</a></li>)}</ul>
@@ -141,7 +144,7 @@ workspace.get("/workspace/edit/:id", async (c) => {
             {k.releaseOverlapPct >= 30 && <p className="warn">{k.releaseOverlapPct}% of phrases match the government release. This is allowed, but reads like a copy.</p>}
             {extra.single?.length > 0 && <><p><b>{extra.singleUsed ? "Only one outlet reported these, so they may appear only as a media report's claim" : "Left out, only one outlet reported it"}</b></p><ul lang="hi">{extra.single.map((d: string) => <li>{d}</li>)}</ul></>}
             <button type="button" className="quiet" id="recheck">Save and check again</button>
-            {a.origin === "ai" && ["draft", "review"].includes(a.status) && !k.cleared && <form method="post" action={`/workspace/edit/${a.id}/rewrite`}><button className="quiet" disabled={!config.geminiKey}>Write this story again</button><p className="soft">Reads every report again and makes a new draft, in about a minute. This one moves to the archive.</p></form>}
+            {a.origin === "ai" && ["draft", "review"].includes(a.status) && !k.cleared && <form method="post" action={`/workspace/edit/${a.id}/rewrite`}><button className="quiet" disabled={!config.geminiKey}>Write this story again</button><p className="soft">Reads every report again and makes a new draft, which can take a few minutes. This one moves to the archive.</p></form>}
           </details>}
           <details><summary>AI suggestions</summary>
             {config.geminiKey ? <><p className="soft">Reads the text as it is now and suggests. Nothing changes until you press Use. The text goes to Google Gemini, and on its free plan Google may use it, so leave out anything confidential.</p>

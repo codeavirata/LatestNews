@@ -251,6 +251,7 @@ function start() {
   const LABELS: Record<string, string> = { headlines: "Headline", seo_title: "Search title", seo_description: "Search description", slug: "Address", tags: "Tags", dek: "Summary line", key_points: "Key points" };
   const FIELDS: Record<string, string> = { headlines: "#title", seo_title: "#seo-title", seo_description: "#seo-desc", slug: "#slug", tags: "#tags", dek: "#dek", key_points: "#points" };
   const fill = (key: string, v: string) => { const el = $(FIELDS[key]) as HTMLInputElement; el.value = v; el.dispatchEvent(new Event("input", { bubbles: true })); };
+  document.querySelectorAll<HTMLButtonElement>("[data-headline]").forEach((b) => (b.onclick = () => { fill("headlines", b.dataset.headline!); b.textContent = "Used"; }));
   document.querySelectorAll<HTMLButtonElement>("[data-assist]").forEach((b) => (b.onclick = async () => {
     const all = document.querySelectorAll<HTMLButtonElement>("[data-assist]"), box = $("#assist"); all.forEach((x) => (x.disabled = true)); box.textContent = "Thinking";
     const r = await send("assist", { kind: b.dataset.assist, title: val("#title"), dek: val("#dek"), body: editor.getHTML() }); all.forEach((x) => (x.disabled = false));
