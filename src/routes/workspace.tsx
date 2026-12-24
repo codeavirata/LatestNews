@@ -4,7 +4,7 @@ import { all, audit, categories, now, one, run, settings, type Row } from "../db
 import type { Env } from "../types.ts";
 import { atLeast, limited, requireRole } from "../lib/auth.ts";
 import { hasAi, usesClaude } from "../agent/ai.ts";
-import { agentRunning, later, redraft } from "../agent/run.ts";
+import { later, redraft } from "../agent/run.ts";
 import { DONE, rewording, startReword } from "../agent/reword.ts";
 import { assist, canAssist } from "../agent/assist.ts";
 import { blockers, createArticle, fullArticle, listPublished, publish, removeArticle, runChecks, saveArticle, search, snapshot, unpublish, wouldBlock, type ArticleInput } from "../lib/content.ts";
@@ -285,9 +285,8 @@ workspace.put("/workspace/api/:id", async (c) => {
 });
 workspace.post("/workspace/edit/:id/rewrite", requireRole("editor"), async (c) => {
   const id = Number(c.req.param("id")), here = `/workspace/edit/${id}`;
-  if (agentRunning()) return go(c, "/admin/agent", "", "Wait until the current run ends.");
   const u = c.get("user")!;
-  later(() => redraft(id, u.id), (why) => run("update articles set review_note=? where id=?", `Not written again: ${why}`, id));
+  later(`rewrite:${id}`, () => redraft(id, u.id), (why) => run("update articles set review_note=? where id=?", `Not written again: ${why}`, id));
   return go(c, here, "The AI is writing this story again. In a few minutes the new draft is under Review. If it does not work out, the reason appears here.");
 });
 workspace.post("/workspace/api/:id/:act", async (c) => {

@@ -14,7 +14,7 @@ import { addSamples } from "../lib/samples.ts";
 import { fetchFeed } from "../agent/feeds.ts";
 import { isPib } from "../agent/pib.ts";
 import { EDITOR_BRIEF } from "../agent/brief.ts";
-import { agentRunning, draftCluster, later, SOURCES, startAgent, windowOf } from "../agent/run.ts";
+import { agentNow, agentRunning, draftCluster, later, SOURCES, startAgent, stopAgent, windowOf } from "../agent/run.ts";
 import { Desk, Field, Toggle, when } from "../views/admin-layout.tsx";
 import { ReadsChart, readsPerDay } from "../views/chart.tsx";
 import { Area, Pick } from "../views/form.tsx";
@@ -106,8 +106,9 @@ admin.get("/admin/agent", async (c) => {
   const table = (list: Row[]) => <div className="scroll"><table><thead><tr><th>Outlet and feed</th><th>Last read</th><th className="n">Stories kept</th><th></th></tr></thead><tbody>{list.map((f) => <tr key={f.id}>
         <td><b lang="hi">{f.outlet}</b>{f.official ? <span className="chip">Government</span> : null}<br /><span className="soft url">{f.url}</span>{f.last_error && <span className="bad">{f.last_error}</span>}</td><td data-l="Last read">{when(f.last_ok_at)}</td><td className="n" data-l="Stories kept">{f.items}</td>
         <td><form className="inline" method="post" action={`/admin/agent/feed/${f.id}`}><button className="quiet" name="do" value="test">Read now</button><button className="quiet" name="do" value="toggle">{f.enabled ? "Pause" : "Resume"}</button>{!f.official && <button className="quiet" name="do" value="pages">{f.read_pages ? "Feed only" : "Read full pages"}</button>}<button className="quiet" name="do" value="official">{f.official ? "Not government" : "Mark as government"}</button><button className="quiet danger" name="do" value="delete">Remove</button></form></td></tr>)}</tbody></table></div>;
-  const used = [s.agent_model_facts, s.agent_model_write], claude = usesClaude(s), ai = inUse(s), chosen = CHOICES.find((x) => x.id === s.agent_ai) ?? ai;
-  return page(c, <Desk title="News agent" path="/admin/agent" user={me(c)} {...notes(c)} actions={<form method="post" action="/admin/agent/run"><button disabled={agentRunning()}>{agentRunning() ? "Running" : "Run now"}</button></form>}>
+  const doing = agentNow(), used = [s.agent_model_facts, s.agent_model_write], claude = usesClaude(s), ai = inUse(s), chosen = CHOICES.find((x) => x.id === s.agent_ai) ?? ai;
+  return page(c, <Desk title="News agent" path="/admin/agent" user={me(c)} {...notes(c)} actions={<form method="post" action={doing ? "/admin/agent/stop" : "/admin/agent/run"}><button className={doing ? "danger" : undefined}>{doing ? "Stop the run" : "Run now"}</button></form>}>
+      {doing && <div className="card" role="status"><h2>The agent is working</h2><p lang="hi">{doing.doing}</p><p className="soft">Started {Math.max(1, Math.round((now() - doing.since) / 60e3))} min ago{doing.left ? `, ${doing.left} more ${doing.left === 1 ? "story" : "stories"} after this one` : ""}. A story takes 2 to 4 minutes. You can ask for a story of your own meanwhile: it is written next. <a href="/admin/agent">Reload to see where it is</a></p></div>}
       <form className="card" id="model" method="post" action="/admin/agent/ai">
         <h2>AI model</h2>
         <p>{!hasAi() ? "No AI has a key yet. Stories are collected and grouped, but nothing can be written." : chosen !== ai ? `You chose ${chosen.name}. It has no key yet, so ${ai.name} does the work until you add one.` : `${ai.name} reads the reports and writes the articles.`}</p>
@@ -143,11 +144,15 @@ admin.get("/admin/agent", async (c) => {
         <div className="acts"><button>Save agent settings</button></div>
       </form>
       <h2 id="runs">Recent runs</h2>
-      {runs.length ? runs.map((r) => <details><summary>{when(r.started_at)}: {r.finished_at ? `${r.fetched} feeds read, ${r.new_items} new reports, ${r.drafted} drafts${r.published ? `, ${r.published} published` : ""}` : "running or interrupted"}</summary><pre lang="hi">{r.log || "No problems."}</pre></details>) : <p>The agent has not run yet.</p>}
+      {runs.length ? runs.map((r) => <details><summary>{when(r.started_at)}: {r.finished_at ? `${r.fetched} feeds read, ${r.new_items} new reports, ${r.drafted} drafts${r.published ? `, ${r.published} published` : ""}` : r.id === doing?.id ? "running now" : "cut off"}</summary><pre lang="hi">{r.log || "No problems."}</pre></details>) : <p>The agent has not run yet.</p>}
     </Desk>,
   );
 });
 admin.post("/admin/agent/run", async (c) => { if (agentRunning()) return go(c, "/admin/agent", "", "The agent is already running."); await startAgent("manual"); await audit(me(c).id, "agent.run"); return go(c, "/admin/agent", "The agent has started. Reload in a minute to see the result."); });
+admin.post("/admin/agent/stop", async (c) => {
+  if (!(await stopAgent())) return go(c, "/admin/agent", "The run had already ended.");
+  await audit(me(c).id, "agent.stop"); return go(c, "/admin/agent", "The run is stopped. If a story was being written, it still arrives in Review as a draft.");
+});
 admin.post("/admin/agent/ai", async (c) => {
   const b = await body(c), before = await settings(), id = b.get("agent_ai"), choice = CHOICES.find((x) => x.id === id), cents = Number(b.get("agent_claude_cents"));
   if (!choice) return go(c, "/admin/agent", "", "Choose an AI model.");
@@ -202,9 +207,10 @@ admin.post("/admin/agent/feed/:id", async (c) => {
 admin.post("/admin/agent/story/:id", async (c) => {
   const id = Number(c.req.param("id"));
   if ((await body(c)).get("do") === "dismiss") { await run("update clusters set status='dismissed' where id=? and article_id is null", id); return go(c, "/admin/agent"); }
-  if (agentRunning()) return go(c, "/admin/agent", "", "Wait until the current run ends.");
   const u = me(c).id;
-  later(() => draftCluster(id, u), (why) => run("update clusters set note=? where id=?", why.slice(0, 300), id));
+  const wait = agentRunning();
+  if (!later(`story:${id}`, () => draftCluster(id, u), (why) => run("update clusters set note=? where id=? and article_id is null", why.slice(0, 300), id))) return go(c, "/admin/agent", "This story is already waiting to be written.");
+  if (wait) return go(c, "/admin/agent", "Your story is written next, as soon as the agent has finished the one it is on. Reload in a few minutes.");
   return go(c, "/admin/agent", `${aiName(await settings())} is writing the story. Reload in a few minutes: the draft, or the reason there is none, appears beside it.`);
 });
 
