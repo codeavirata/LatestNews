@@ -126,12 +126,17 @@ export async function snapshot(id: number, userId: number | null, label: string)
 }
 
 /* ---------- checks ---------- */
-export interface Checks { similarity?: { overlapPct: number; longestRun: number; passage: string; outlet: string }; tooClose?: boolean; numbers?: string[]; flags?: string[]; outlets?: number; words?: number; official?: boolean; releaseOverlapPct?: number; single?: string[]; singleUsed?: boolean; unsupported?: string[]; unchecked?: boolean; disagreements?: string[] }
+export interface Checks { similarity?: { overlapPct: number; longestRun: number; passage: string; outlet: string }; tooClose?: boolean; numbers?: string[]; flags?: string[]; outlets?: number; words?: number; official?: boolean; releaseOverlapPct?: number; single?: string[]; singleUsed?: boolean; unsupported?: string[]; unchecked?: boolean; cleared?: boolean; disagreements?: string[] }
 
+/** Marks a report whose text was deleted. Its name and link stay with the article. */
+export const CLEARED = "cleared";
 const checkText = (a: { title: string; dek?: string; body?: string }, points: string[]) => [a.title, a.dek ?? "", points.join(". "), plain(a.body ?? "")].join(". ");
 async function compare(clusterId: number, text: string): Promise<Checks> {
   const s = await settings();
-  const src = (await all("select i.outlet,i.title,i.summary,i.body,f.official from items i join feeds f on f.id=i.feed_id where i.cluster_id=?", clusterId)).map((i) => ({ outlet: i.outlet as string, official: !!i.official, text: `${i.title}. ${i.summary}. ${i.body}` }));
+  const rows = await all("select i.outlet,i.title,i.summary,i.body,i.page_status,f.official from items i join feeds f on f.id=i.feed_id where i.cluster_id=?", clusterId);
+  // With part of the text gone a new comparison would say too little, so the last full one stands.
+  if (rows.some((i) => i.page_status === CLEARED)) return { cleared: true };
+  const src = rows.map((i) => ({ outlet: i.outlet as string, official: !!i.official, text: `${i.title}. ${i.summary}. ${i.body}` }));
   if (!src.length) return {};
   // Government releases may be reused, so words an outlet took from one do not count as the outlet's own.
   const releases = src.filter((x) => x.official), outlets = src.filter((x) => !x.official).map((x) => ({ ...x, text: withoutShared(x.text, releases.map((r) => r.text)) }));
@@ -144,7 +149,12 @@ async function compare(clusterId: number, text: string): Promise<Checks> {
 export async function runChecks(id: number): Promise<Checks> {
   const a = await one("select title,dek,body,key_points,cluster_id,checks from articles where id=?", id);
   if (!a?.cluster_id) return {};
-  const checks: Checks = { ...JSON.parse(a.checks || "{}"), ...(await compare(a.cluster_id, checkText(a as any, parseList(a.key_points)))) };
+  const text = checkText(a as any, parseList(a.key_points)), checks: Checks = { ...JSON.parse(a.checks || "{}"), ...(await compare(a.cluster_id, text)) };
+  if (checks.cleared) {
+    checks.words = words(text).length;
+    // The block ends once the marked passage has been rewritten.
+    if (checks.tooClose && checks.similarity?.passage && !words(text).join(" ").includes(words(checks.similarity.passage).join(" "))) checks.tooClose = false;
+  }
   await run("update articles set checks=? where id=?", JSON.stringify(checks), id);
   return checks;
 }

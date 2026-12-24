@@ -10,6 +10,7 @@ import { extractRelease } from "../src/agent/feeds.ts";
 import { searchCommons } from "../src/agent/photos.ts";
 import { runAgent } from "../src/agent/run.ts";
 import { withoutShared } from "../src/lib/text.ts";
+import { mergeStories } from "../src/agent/cluster.ts";
 import { tick } from "../src/scheduler.ts";
 import { blockers, publish } from "../src/lib/content.ts";
 
@@ -22,7 +23,7 @@ const feeds: Record<string, string> = {
   c: item("c1", "रामगढ़: नए पुल से 40 गांव जुड़े, शनिवार को उद्घाटन", "85 करोड़ रुपये से बने पुल का उद्घाटन शनिवार को हुआ।") + item("c2", "टेस्ट सीरीज पर टीम इंडिया का कब्जा, आखिरी मैच जीता", "भारत ने टेस्ट सीरीज जीत ली।"),
 };
 const seen: any[] = [];
-let copy = false, status = 200, doubt = false, flags: string[] = [];
+let groups: string[] = [], copy = false, status = 200, doubt = false, flags: string[] = [];
 /** A PNG header is all the site reads to learn a picture's size. */
 const png = (w: number, h: number) => { const b = Buffer.alloc(64); Buffer.from([0x89, 0x50, 0x4e, 0x47, 13, 10, 26, 10]).copy(b); b.writeUInt32BE(w, 16); b.writeUInt32BE(h, 20); return b; };
 const release = `<html><img src="/WriteReadData/specificdocs/photo/banner.png"><h2>पोलावरम बांध को मंज़ूरी</h2><div>प्रविष्टि तिथि: ${new Date(Date.now() + 5.5 * 3600e3).toUTCString().replace(/^\w+, (\d+) (\w+) (\d+) .*/, (_m, d, m, y) => `${+d} ${m.toUpperCase()} ${y}`)} 12:05AM by PIB Delhi</div>
@@ -40,6 +41,7 @@ const server = createServer((req, res) => {
     const q = JSON.parse(b); seen.push({ url: req.url, user: q.contents[0].parts[0].text }); res.statusCode = status;
     const asks = (t: string) => q.systemInstruction.parts[0].text.includes(t), answer = (o: object) => res.end(JSON.stringify({ candidates: [{ finishReason: "STOP", content: { parts: [{ text: JSON.stringify(o) }] } }] }));
     if (status === 200 && asks("fact checker")) return void answer({ unsupported: doubt ? [{ statement: "ग़लत बात", problem: "No report says so." }] : [] });
+    if (status === 200 && asks("You group headlines")) return void answer({ groups: [q.contents[0].parts[0].text.split("\n").flatMap((t: string, i: number) => (groups.some((g) => t.includes(g)) ? [i + 1] : []))] });
     if (status === 200 && asks("photo editor")) return void answer({ best: 1, alt: "नदी पर बना नया पुल" });
     if (status === 200 && asks("You choose stories")) return void answer({ scores: q.contents[0].parts[0].text.split("\n").map((t: string, i: number) => ({ number: i + 1, score: /बधाई/.test(t) ? 1 : 7 })) });
     const all3 = q.contents[0].parts[0].text.match(/<report number/g)?.map((_: string, i: number) => i + 1) ?? [];
@@ -145,6 +147,26 @@ test("only openly licensed government photos are taken from Wikimedia Commons", 
 });
 test("words an outlet took from a release are not the outlet's own", () => {
   assert.equal(withoutShared("एक दो तीन चार पांच छह सात", ["शून्य दो तीन चार पांच छह"]), "एक zzshared zzshared zzshared zzshared zzshared सात");
+});
+test("one event told in different words ends up under one headline", async () => {
+  const add = async (t: string, extra = "") => { const { id } = await run(`insert into clusters(title,created_at,updated_at${extra && ",split"}) values(?,?,?${extra && ",1"})`, t, now(), now()); await run("insert into items(feed_id,outlet,url,title,published_at,fetched_at,cluster_id) values((select min(id) from feeds),?,?,?,?,?,?)", t.slice(0, 4), `https://x/${id}`, t, now(), now(), id); return id; };
+  const a = await add("तूफ़ान से तट पर तबाही"), b = await add("चक्रवात ने मचाया कहर"), c = await add("चक्रवात पर अलग ख़बर", "split"), d = await add("बजट सत्र शुरू"); groups = ["तूफ़ान", "चक्रवात"];
+  assert.equal(await mergeStories("lite", 500, 864e5), 1); groups = [];
+  const left = (await all(`select id,outlets from clusters where id in (${[a, b, c, d].join()})`)); assert.equal(left.length, 3); assert.equal(left.find((x) => x.id === a || x.id === b)!.outlets, 2);
+  assert.equal((await one("select count(*) n from items where cluster_id in (?,?)", a, b))!.n, 2);
+});
+test("collected reports are deleted after a day, articles stay, and old links do not come back", async () => {
+  const art = (await one("select id,cluster_id,checks from articles where origin='ai' and title like '%पुल%'"))!, links = (await all("select url from items where cluster_id=?", art.cluster_id)).length;
+  await tick(); assert.ok((await one("select count(*) n from items where body<>'' or summary<>''"))!.n > 3);
+  await run("update items set fetched_at=?", now() - 25 * 3600e3); await tick();
+  assert.equal((await one("select count(*) n from items where body<>'' or summary<>'' or images<>'[]'"))!.n, 0);
+  assert.equal((await one("select count(*) n from items where cluster_id not in (select id from clusters where article_id is not null)"))!.n, 0); assert.equal((await one("select count(*) n from clusters where article_id is null"))!.n, 0);
+  assert.equal((await all("select url from items where cluster_id=? and title<>''", art.cluster_id)).length, links); assert.ok(await one("select 1 from articles where id=?", art.id));
+  // The last full copy check still counts, until the marked passage is rewritten.
+  const passage = "नदी पर बने नए पुल का शनिवार को उद्घाटन हुआ", old = (await one("select body from articles where id=?", art.id))!.body;
+  await run("update articles set checks=?,body=? where id=?", JSON.stringify({ tooClose: true, similarity: { overlapPct: 20, longestRun: 10, passage, outlet: "x" } }), `${old}<p>${passage}</p>`, art.id); assert.match((await blockers(art.id)).join(), /too close/);
+  await run("update articles set body=? where id=?", old, art.id); assert.ok(!(await blockers(art.id)).join().includes("too close")); await run("update articles set checks=? where id=?", art.checks, art.id);
+  const n = (await one("select count(*) n from items"))!.n; await runAgent("test"); assert.equal((await one("select count(*) n from items"))!.n, n);
 });
 test("the daily limit stops calls to Gemini", async () => {
   await setSetting("agent_daily_calls", "1"); await setSetting("agent_daily_calls_facts", "1"); await setSetting("autopublish", "0"); const n = seen.length;

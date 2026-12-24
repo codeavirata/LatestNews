@@ -134,9 +134,12 @@ create table if not exists items (
 );
 create index if not exists items_cluster on items(cluster_id);
 create index if not exists items_time on items(published_at desc);
+create index if not exists items_fetched on items(fetched_at);
+-- Links of deleted reports, so a feed that still lists one does not bring it back as news.
+create table if not exists seen (url text primary key, at integer not null) without rowid;
 create table if not exists clusters (
   id integer primary key, title text not null, outlets integer not null default 1, status text not null default 'new',
-  article_id integer, note text not null default '', created_at integer not null, updated_at integer not null
+  article_id integer, note text not null default '', split integer not null default 0, created_at integer not null, updated_at integer not null
 );
 create table if not exists agent_runs (
   id integer primary key, started_at integer not null, finished_at integer, trigger text not null,
@@ -173,7 +176,7 @@ export const DEFAULTS: Record<string, string> = {
   contact_email: "", publisher_name: "", publisher_address: "", grievance_name: "", grievance_email: "",
   stock_photos: "1", show_sources: "0", show_ai_label: "0", noindex: "1",
   ads_enabled: "0", ads_publisher: "", ads_slot_home: "", ads_slot_feed: "", ads_slot_article: "", ads_slot_end: "",
-  agent_enabled: "0", agent_interval_min: "60", agent_min_outlets: "2", agent_window_hours: "24", agent_drafts_per_run: "3",
+  agent_enabled: "0", agent_interval_min: "60", agent_min_outlets: "2", agent_window_hours: "24", agent_keep_hours: "24", agent_drafts_per_run: "3",
   agent_model_facts: "gemini-3.1-flash-lite", agent_model_write: "gemini-3.5-flash", agent_daily_calls: "20", agent_daily_calls_facts: "200",
   agent_sources: "official_first", agent_words: "900", agent_use_single: "1", agent_brief: EDITOR_BRIEF, photo_release: "1", photo_commons: "1",
   similarity_run_words: "9", similarity_overlap_pct: "12",
@@ -223,6 +226,7 @@ export async function migrate() {
   await addColumn("media", "source", "text not null default ''");
   await addColumn("feeds", "official", "integer not null default 0");
   await addColumn("items", "images", "text not null default '[]'");
+  await addColumn("clusters", "split", "integer not null default 0");
   if (!(await one("select 1 from categories"))) {
     for (const [i, c] of CATEGORIES.entries()) await run("insert into categories(slug,name,color,blurb,position) values(?,?,?,?,?)", ...c, i);
   }

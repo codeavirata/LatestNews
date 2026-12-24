@@ -36,6 +36,7 @@ export async function fetchFeed(feed: Row, windowMs: number): Promise<{ total: n
       // All offices are one source, so the same news from two of them does not count twice.
       const pib = isPib(i.url) && releaseNumber(i.url);
       if (pib) i.url = releaseUrl(pib);
+      if (await one("select 1 from seen where url=?", i.url)) { await run("update seen set at=? where url=? and at<?", now(), i.url, now() - 864e5); continue; }
       added += (await run("insert or ignore into items(feed_id,outlet,url,title,summary,published_at,fetched_at) values(?,?,?,?,?,?,?)", feed.id, pib ? PIB : feed.outlet, i.url, i.title, i.summary, i.published, now())).changes;
     }
     await run("update feeds set last_fetch_at=?,last_ok_at=?,last_error='',last_count=? where id=?", now(), now(), items.length, feed.id);
