@@ -1,14 +1,14 @@
-import { all, now, one, run, type Row } from "../db.ts";
+import { all, DEFAULTS, now, one, run, type Row } from "../db.ts";
 import { dimensions, sniff } from "../lib/images.ts";
 import { clip, plain, decodeEntities } from "../lib/text.ts";
 import type { PageImage } from "./feeds.ts";
 import { apiJson, politeImage } from "./fetch.ts";
-import { aiSettings, callJson } from "./ai.ts";
+import { aiSettings, callJson, usesClaude } from "./ai.ts";
 import { REPRESENTS } from "../lib/content.ts";
 import { libraryCredit, searchLibrary } from "./library.ts";
 import type { Part } from "./gemini.ts";
 
-/* Photos an article may use, best first: pictures inside a government release, government pictures of the person or place on Wikimedia Commons,
+/* Photos an article may use, best first: pictures inside a government release, freely licensed pictures of the person or place on Wikimedia Commons,
    and freely licensed photos of the same kind of thing the news is about, labelled as representative. All may be reused when the source is named,
    so every photo keeps its credit and a link. Outlets' photos are never touched. A photo belongs to one article only. */
 
@@ -31,10 +31,13 @@ async function commons(search: string, allowed: RegExp, credit: (by: string, lic
   });
 }
 const bare = (s: string) => s.replace(/["\\:]/g, " ").trim();
-/** Government of India pictures on Wikimedia Commons, under the Government Open Data License. */
-export const searchCommons = (name: string) => commons(`"${bare(name)}" incategory:"GODL-India"`, /^GODL/i, (by) => `फ़ाइल फ़ोटो: ${by || "Government of India"}, GODL-India`);
-/** Freely licensed pictures from India of one kind of thing. Licences that forbid commercial use or changes are left out. */
-export const searchSubject = (subject: string) => commons(`${bare(subject)} India`, /^(CC BY(-SA)? \d\.\d|CC0|Public domain)/i, (by, license) => `${REPRESENTS}: ${by || "Wikimedia Commons"}, ${/^CC BY/i.test(license) ? license.replace(/^(CC BY(?:-SA)? \d\.\d).*/i, "$1") : license}`);
+/** Licences that allow a news site with ads to use a picture. Those that forbid commercial use or changes are left out. */
+const FREE = /^(GODL|CC BY(-SA)? \d\.\d|CC0|Public domain)/i;
+const short = (license: string) => license.replace(/^(CC BY(?:-SA)? \d\.\d).*/i, "$1");
+/** Pictures of one named person, place or thing. */
+export const searchCommons = (name: string) => commons(`"${bare(name)}"`, FREE, (by, license) => `फ़ाइल फ़ोटो: ${by || (/^GODL/i.test(license) ? "Government of India" : "Wikimedia Commons")}, ${short(license)}`);
+/** Pictures from India of one kind of thing. */
+export const searchSubject = (subject: string) => commons(`${bare(subject)} India`, FREE, (by, license) => `${REPRESENTS}: ${by || "Wikimedia Commons"}, ${short(license)}`);
 const goodShape = (w: number, h: number) => w / h >= 0.95 && w / h <= 2.4;
 
 /** Takes pictures from the front of the list until there are enough to look at. */
@@ -93,7 +96,8 @@ async function taken(except: number): Promise<{ has: (c: { url: string; source: 
 export interface Story { title: string; dek: string; text: string; flags: string[] }
 /** Finds a cover photo that no other article has and stores it in the media library. `failed` means that it is worth trying again later. */
 export async function findPhoto(s: Record<string, string>, story: Story, items: Row[], except = 0): Promise<{ id: number | null; note: string; failed: boolean }> {
-  const model = s.agent_model_facts, cap = Number(s.agent_daily_calls_facts), tried: string[] = [], sensitive = story.flags.some((f) => NO_FILE_PHOTO.includes(f));
+  // Google counts free calls for each model. The light one has the most, and photos must not use up those meant for writing.
+  const model = usesClaude(s) ? s.agent_model_facts : DEFAULTS.agent_model_facts, cap = Number(s.agent_daily_calls_facts), tried: string[] = [], sensitive = story.flags.some((f) => NO_FILE_PHOTO.includes(f));
   const used = await taken(except);
   let failed = false, want: Promise<{ name: string; subjects: string[] }> | undefined;
   const wanted = () => (want ??= subjects(model, cap, story));
@@ -110,31 +114,33 @@ export async function findPhoto(s: Record<string, string>, story: Story, items: 
   for (const { where, list, symbolic = false, rounds = 1 } of sets) {
     try {
       const left = (await list()).filter((c) => !used.has(c)).slice(0, 8);
+      const found = left.length;
       let pick: Awaited<ReturnType<typeof choose>> = null;
       for (let n = 0; n < rounds && !pick && left.length; n++) {
         const loaded: Loaded[] = [];
         for (const p of await load(left)) if (!(await used.same(p))) loaded.push(p);
         if (loaded.length) pick = await choose(model, cap, story, loaded, symbolic, sensitive);
       }
-      if (!pick) { tried.push(`none suitable in ${where}`); continue; }
+      if (!pick) { tried.push(`none suitable among ${found} in ${where}`); continue; }
       const { photo: p, alt } = pick, name = p.url;
       const have = await one("select id from media where name=? and source=?", name, p.source);
       const id = have ? Number(have.id) : (await run("insert into media(mime,bytes,width,height,size,alt,credit,source,name,user_id,created_at) values(?,?,?,?,?,?,?,?,?,null,?)", p.mime, p.bytes, p.width, p.height, p.bytes.length, alt, p.credit, p.source, name, now())).id;
       return { id, note: `photo from ${where}`, failed: false };
     } catch (e) { failed ||= !where.startsWith("Wikimedia"); tried.push(`${where}: ${(e as Error).message}`); }
   }
-  return { id: null, note: tried.length ? `no photo (${tried.join("; ")})` : "", failed };
+  const w = await want?.catch(() => null), looked = w ? `; looked for ${[w.name, ...w.subjects].filter(Boolean).join(", ")}` : "";
+  return { id: null, note: tried.length ? `no photo (${tried.join("; ")}${looked})` : "", failed };
 }
 
 /** When the agent has nothing more to look for. */
 export const DONE = 8e15;
-/** Gives one story that has no photo a matching one: published stories, and AI drafts in review. Each is searched once, and again hours later only if the search broke down. */
+/** Gives one story that has no photo a matching one: published stories, and AI drafts in review. Each is searched once, and again an hour later only if the search broke down. */
 export async function fillPhoto(): Promise<boolean> {
   const a = await one(`select id,title,dek,body,checks,cluster_id from articles a where cover_id is null and is_sample=0 and photo_after<? and (status='published' or (status='review' and origin='ai'))
     and not exists(select 1 from editing e where e.article_id=a.id and e.at>?) order by published_at desc, id desc limit 1`, now(), now() - 5 * 60e3);
   if (!a) return false;
   // Set first, so that a search cut short does not start again at once.
-  await run("update articles set photo_after=? where id=?", now() + 6 * 3600e3, a.id);
+  await run("update articles set photo_after=? where id=?", now() + 3600e3, a.id);
   const s = await aiSettings(), items = a.cluster_id ? await all("select * from items where cluster_id=?", a.cluster_id) : [];
   const r = await findPhoto(s, { title: a.title, dek: a.dek, text: plain(a.body), flags: JSON.parse(a.checks || "{}").flags ?? [] }, items, a.id);
   if (r.id) await run("update articles set cover_id=? where id=? and cover_id is null", r.id, a.id);

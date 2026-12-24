@@ -254,6 +254,11 @@ export async function migrate() {
   // A rewrite that was cut off could leave a story without its draft. The two are joined again.
   const lost = "select max(id) from articles where cluster_id=clusters.id and status<>'archived'";
   await run(`update clusters set status='drafted',article_id=(${lost}) where article_id is null and (${lost}) is not null`);
+  // Once: searches again for stories that the first version of the photo search left without one.
+  if ((await one("select value from settings where key='photo_round'"))?.value !== "2") {
+    await run("update articles set photo_after=0 where cover_id is null");
+    await setSetting("photo_round", "2");
+  }
   if ((await one("select value from settings where key='owner_brief'"))?.value !== "2") {
     // The owner wrote a second prompt, with a shorter length. The brief that was in use is kept in case it is wanted back.
     const old = (await one("select value from settings where key='agent_brief'"))?.value;
