@@ -92,6 +92,10 @@ test("wording too close to a source is reworded, unless the new version changes 
   reword = () => own.replace("85", "95"); assert.match(await rewordArticle(a.id, 1), /still too close/); assert.equal((await one("select body from articles where id=?", a.id))!.body, a.body);
   reword = () => own; assert.equal(await rewordArticle(a.id, 1), ""); const b = (await one("select body,version from articles where id=?", a.id))!; assert.ok(b.body.includes(own)); assert.equal(b.version, a.version + 1);
   assert.equal((await checks()).tooClose, false); assert.deepEqual(await blockers(a.id), []); assert.ok((await checks()).names.includes("रामगढ़"));
+  // Passages that stay close go to the writing model after two rounds, with the reason the last version was refused.
+  await run("update articles set body=? where id=?", a.body, a.id); let tries = 0; seen.length = 0;
+  reword = (t) => (tries++ < 2 * JSON.parse((a.checks as string)).passages.length + 2 && seen.filter((q) => !q.url.includes("lite")).length === 0 ? t : own); assert.equal(await rewordArticle(a.id, 1), "");
+  const strong = seen.find((q) => !q.url.includes("lite")); assert.match(strong.user, /was refused: it still has the marked runs/); assert.ok((strong.user.match(/Marked run/g) ?? []).length >= 1);
   // The same happens by itself while a draft is written.
   await run("delete from articles where id=?", a.id); await run("update clusters set status='new',article_id=null where id=?", a.cluster_id);
   copy = true; await runAgent("test"); copy = false; reword = null;

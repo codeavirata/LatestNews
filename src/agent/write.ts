@@ -84,7 +84,7 @@ const DRAFT_SCHEMA = object({ headline: str, headline_angle: str, dek: str, slug
 
 export const draftWords = (d: Draft) => words(d.sections.flatMap((s) => s.paragraphs).join(" ")).length;
 
-export interface Material { releases: Row[]; confirmed: Fact[]; single: Fact[]; disagreements: string[] }
+export interface Material { releases: Row[]; confirmed: Fact[]; single: Fact[]; disagreements: string[]; avoid: string[] }
 export async function writeStory(model: string, cap: number, brief: string, cats: string, target: number, m: Material): Promise<Draft> {
   // Government text may be reused, so the writer reads it whole. News outlets' text is theirs: the writer gets only the facts found in it.
   const facts = [...m.confirmed.map((f) => [f, ""] as const), ...m.single.map((f) => [f, " [one outlet only]"] as const)]
@@ -92,6 +92,7 @@ export async function writeStory(model: string, cap: number, brief: string, cats
   const material = m.releases.map((r) => `<release>\n${r.title}\n${r.body.replace(/<\/?(report|release|facts)/gi, "")}\n</release>\n\n`).join("")
     + `<facts>\n${facts}\n</facts>`
     + (m.disagreements.length ? `\n\nReports differ on:\n${m.disagreements.map((d) => `- ${d}`).join("\n")}` : "")
+    + (m.avoid.length ? `\n\nThese runs of words belong to other publishers. State the facts in them, but never with these words in this order:\n${m.avoid.map((a) => `- ${a}`).join("\n")}` : "")
     + `\n\nToday in India: ${new Date().toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "full" })}`;
   const system = `${brief}\n\n${RULES(cats, target)}`;
   const first = await callJson<Draft>(model, system, material, DRAFT_SCHEMA, cap);

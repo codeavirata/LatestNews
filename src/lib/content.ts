@@ -1,6 +1,6 @@
 import { all, audit, now, one, run, settings, type Row } from "../db.ts";
 import { config } from "../config.ts";
-import { cleanHtml, clip, dayKey, fold, parseList, plain, similarity, slugify, unsupportedNumbers, withoutShared, words } from "./text.ts";
+import { matches, cleanHtml, clip, dayKey, fold, parseList, plain, similarity, slugify, unsupportedNumbers, withoutShared, words } from "./text.ts";
 
 const CARD = `a.id,a.slug,a.title,a.dek,a.category,a.published_at,a.updated_at,a.cover_id,a.author_id,a.is_sample,a.origin,
  c.name cat_name,c.color cat_color,m.alt cover_alt,m.width cover_w,m.height cover_h,u.name author_name,u.slug author_slug`;
@@ -126,7 +126,7 @@ export async function snapshot(id: number, userId: number | null, label: string)
 }
 
 /* ---------- checks ---------- */
-export interface Checks { headlines?: string[]; names?: string[]; similarity?: { overlapPct: number; longestRun: number; passage: string; outlet: string }; tooClose?: boolean; numbers?: string[]; flags?: string[]; outlets?: number; words?: number; official?: boolean; releaseOverlapPct?: number; single?: string[]; singleUsed?: boolean; unsupported?: string[]; unchecked?: boolean; cleared?: boolean; disagreements?: string[] }
+export interface Checks { headlines?: string[]; names?: string[]; passages?: string[]; similarity?: { overlapPct: number; longestRun: number; passage: string; outlet: string }; tooClose?: boolean; numbers?: string[]; flags?: string[]; outlets?: number; words?: number; official?: boolean; releaseOverlapPct?: number; single?: string[]; singleUsed?: boolean; unsupported?: string[]; unchecked?: boolean; cleared?: boolean; disagreements?: string[] }
 
 /** Marks a report whose text was deleted. Its name and link stay with the article. */
 export const CLEARED = "cleared";
@@ -149,7 +149,7 @@ async function compare(clusterId: number, text: string, names: string[] = []): P
   if (!c.all.length) return {};
   const { all: src, releases, outlets } = c, sim = similarity(text, outlets, names);
   return {
-    similarity: sim, tooClose: isClose(sim, s),
+    similarity: sim, passages: isClose(sim, s) ? matches(text, outlets, names).passages.sort((a, b) => b.length - a.length).slice(0, 12) : [], tooClose: isClose(sim, s),
     numbers: unsupportedNumbers(text, src.map((x) => x.text)), outlets: new Set(src.map((x) => x.outlet)).size, official: releases.length > 0, releaseOverlapPct: similarity(text, releases).overlapPct, words: words(text).length,
   };
 }
