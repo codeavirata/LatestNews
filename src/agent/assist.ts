@@ -19,7 +19,7 @@ export const canAssist = (kind: string) => Object.hasOwn(ASKS, kind);
 export async function assist(kind: string, a: { title: string; dek: string; body: string }): Promise<Record<string, string | string[]>> {
   const s = await settings(), { ask, schema } = ASKS[kind];
   const text = `<article>\n${a.title}\n${a.dek}\n\n${plain(a.body).slice(0, 12000)}\n</article>`;
-  const r = await callJson<Record<string, any>>(s.agent_model_facts, `${RULES}\n${ask}`, text, schema, Number(s.agent_daily_calls_facts), kind === "headlines" ? 0.8 : 0.3);
+  const r = await callJson<Record<string, any>>(s.agent_model_facts, `${RULES}\n${ask}`, text, schema, Number(s.agent_daily_calls_facts));
   const line = (v: unknown, n: number) => clip(plain(String(v ?? "")), n), lines = (v: unknown, n: number, max: number) => (Array.isArray(v) ? v : []).map((x) => line(x, n)).filter(Boolean).slice(0, max);
   if (kind === "headlines") return { headlines: lines(r.headlines, 200, 5) };
   if (kind === "search") return { seo_title: line(r.seo_title, 120), seo_description: line(r.seo_description, 320), slug: slugify(String(r.slug ?? "")), tags: lines(r.tags, 60, 6) };

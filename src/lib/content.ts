@@ -126,7 +126,7 @@ export async function snapshot(id: number, userId: number | null, label: string)
 }
 
 /* ---------- checks ---------- */
-export interface Checks { similarity?: { overlapPct: number; longestRun: number; passage: string; outlet: string }; tooClose?: boolean; numbers?: string[]; flags?: string[]; outlets?: number; words?: number; official?: boolean; releaseOverlapPct?: number; single?: string[]; singleUsed?: boolean; unsupported?: string[]; unchecked?: boolean; cleared?: boolean; disagreements?: string[] }
+export interface Checks { headlines?: string[]; similarity?: { overlapPct: number; longestRun: number; passage: string; outlet: string }; tooClose?: boolean; numbers?: string[]; flags?: string[]; outlets?: number; words?: number; official?: boolean; releaseOverlapPct?: number; single?: string[]; singleUsed?: boolean; unsupported?: string[]; unchecked?: boolean; cleared?: boolean; disagreements?: string[] }
 
 /** Marks a report whose text was deleted. Its name and link stay with the article. */
 export const CLEARED = "cleared";

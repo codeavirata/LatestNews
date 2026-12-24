@@ -80,15 +80,16 @@ async function makeDraft(clusterId: number, userId: number | null): Promise<{ id
     { releases: items.filter((i) => i.official && i.body), confirmed, single: useSingle ? single : [], disagreements: facts.disagreements });
   if (draftWords(d) < least) return leave(`Gemini could write only ${draftWords(d)} words from these reports.`);
   const body = d.sections.map((x) => (x.heading?.trim() ? `<h2>${escapeHtml(x.heading.trim())}</h2>` : "") + x.paragraphs.map((p) => `<p>${escapeHtml(p.trim())}</p>`).join("")).join("");
+  const angle = (d.headline_angle ?? "").trim().slice(0, 200);
   // The story is kept even when the fact check or the photo fails. Auto-publish then holds it.
   let unsupported: string[] = [], unchecked = false;
-  try { unsupported = await checkStory(s.agent_model_facts, capFacts, { title: d.headline, dek: d.dek, body, key_points: d.key_points }, items); } catch { unchecked = true; }
+  try { unsupported = await checkStory(s.agent_model_facts, capFacts, { title: [d.headline, angle].filter(Boolean).join("\n"), dek: d.dek, body, key_points: d.key_points }, items); } catch { unchecked = true; }
   const photo = await findPhoto(s, { title: d.headline, dek: d.dek, search: d.photo_search ?? "", flags: facts.flags }, items);
   const id = await createArticle({
     title: d.headline, dek: d.dek, body, key_points: d.key_points, category: cats.some((c) => c.slug === d.category) ? d.category : cats[0].slug, cover_id: photo.id,
     tags: d.tags, seo_title: d.seo_title, seo_description: d.seo_description, slug: d.slug,
     no_ads: facts.flags.some((x) => ["death", "sexual_violence", "communal", "self_harm"].includes(x)),
-  }, { status: "review", origin: "ai", cluster_id: clusterId, checks: { flags: facts.flags, single: single.map((f) => f.fact), singleUsed: useSingle, disagreements: facts.disagreements, unsupported, unchecked }, user_id: userId });
+  }, { status: "review", origin: "ai", cluster_id: clusterId, checks: { headlines: [d.headline, angle, d.seo_title].filter(Boolean), flags: facts.flags, single: single.map((f) => f.fact), singleUsed: useSingle, disagreements: facts.disagreements, unsupported, unchecked }, user_id: userId });
   await run("update clusters set status='drafted', article_id=?, note='' where id=?", id, clusterId);
   const { words } = await runChecks(id), outlets = new Set(items.map((i) => i.outlet)).size;
   const note = [`${words} words`, `${outlets} ${outlets === 1 ? "source" : "sources"}`, photo.note].filter(Boolean).join(", ");

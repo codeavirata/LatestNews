@@ -47,7 +47,7 @@ const server = createServer((req, res) => {
     const all3 = q.contents[0].parts[0].text.match(/<report number/g)?.map((_: string, i: number) => i + 1) ?? [];
     const facts = { other_event: [], disagreements: [], flags, facts: [{ fact: "शनिवार को रामगढ़ के नए पुल का लोकार्पण हुआ", reports: all3 }, { fact: "लागत 85 करोड़ रुपये", reports: all3 }, { fact: "40 गांव जुड़ेंगे", reports: all3 }, { fact: "सिर्फ़ एक जगह छपी बात", reports: [all3.length] }] };
     const p = copy ? "रामगढ़ में नदी पर बने नए पुल का शनिवार को उद्घाटन हुआ। पुल की लागत 85 करोड़ रुपये है और 40 गांव जुड़ेंगे।" : "रामगढ़ के लोगों का इंतज़ार ख़त्म हुआ। शनिवार से नया पुल चालू है और आसपास की 40 बस्तियों तक सीधी सड़क पहुंच गई है।";
-    const draft = { headline: "रामगढ़ का नया पुल चालू", dek: "चालीस बस्तियों को सीधी सड़क मिली।", slug: "ramgarh-new-bridge-opens", key_points: ["ख़र्च 85 करोड़ रुपये"], sections: [{ heading: "", paragraphs: [p, "इस पर 85 करोड़ रुपये ख़र्च हुए हैं। पहले लोगों को नाव या लंबे चक्कर वाले रास्ते पर निर्भर रहना पड़ता था, अब सफ़र छोटा हो गया है।", "<b>x</b>"] }], seo_title: "रामगढ़ पुल", seo_description: "रामगढ़ पुल चालू", category: "desh", tags: ["रामगढ़"], photo_search: "Ramgarh Bridge" };
+    const draft = { headline: "रामगढ़ का नया पुल चालू", headline_angle: "नाव का सफ़र ख़त्म, पुल से जुड़ीं 40 बस्तियां", dek: "चालीस बस्तियों को सीधी सड़क मिली।", slug: "ramgarh-new-bridge-opens", key_points: ["ख़र्च 85 करोड़ रुपये"], sections: [{ heading: "", paragraphs: [p, "इस पर 85 करोड़ रुपये ख़र्च हुए हैं। पहले लोगों को नाव या लंबे चक्कर वाले रास्ते पर निर्भर रहना पड़ता था, अब सफ़र छोटा हो गया है।", "<b>x</b>"] }], seo_title: "रामगढ़ पुल", seo_description: "रामगढ़ पुल चालू", category: "desh", tags: ["रामगढ़"], photo_search: "Ramgarh Bridge" };
     res.end(JSON.stringify(status === 200 ? { candidates: [{ finishReason: "STOP", content: { parts: [{ text: JSON.stringify(asks("researcher") ? facts : draft) }] } }] } : { error: { message: "quota" } }));
   });
 });
@@ -70,6 +70,7 @@ test("reads feeds, groups one event, drafts it for review and publishes nothing"
   assert.equal((await all("select distinct cluster_id from items")).length, 3);
   const a = (await one("select * from articles where origin='ai'"))!;
   assert.equal(a.status, "review"); assert.equal(a.slug, "ramgarh-new-bridge-opens"); assert.ok(!a.body.includes("<b>"));
+  assert.deepEqual(JSON.parse(a.checks).headlines, ["रामगढ़ का नया पुल चालू", "नाव का सफ़र ख़त्म, पुल से जुड़ीं 40 बस्तियां", "रामगढ़ पुल"]);
   assert.equal(JSON.parse(a.checks).tooClose, false); assert.deepEqual(JSON.parse(a.checks).single, ["सिर्फ़ एक जगह छपी बात"]);
   // The writer is given facts only, never the outlets' sentences, and is told which facts rest on one outlet.
   const w = seen.find((s) => !s.url.includes("lite")).user; assert.ok(!w.includes("नदी पर बने नए पुल का शनिवार")); assert.match(w, /सिर्फ़ एक जगह छपी बात \[one outlet only\]/);

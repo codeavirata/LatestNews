@@ -9,17 +9,18 @@ export type Part = { text: string } | { inlineData: { mimeType: string; data: st
 const quotaDay = () => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Los_Angeles" }).format(Date.now());
 export const usedToday = async (model: string) => Number((await one("select calls from ai_usage where day=? and model=?", quotaDay(), model))?.calls ?? 0);
 
-export async function callJson<T>(model: string, system: string, user: string | Part[], schema: object, dailyCap: number, temperature: number): Promise<T> {
+/** Asks Gemini for JSON. Google advises against setting a temperature for Gemini 3. The Lite model hardly thinks unless `thinking` asks it to. */
+export async function callJson<T>(model: string, system: string, user: string | Part[], schema: object, dailyCap: number, thinking?: "low" | "medium"): Promise<T> {
   if (!config.geminiKey) throw new QuotaError("GEMINI_API_KEY is not set");
   if ((await usedToday(model)) >= dailyCap) throw new QuotaError(`Daily limit of ${dailyCap} calls reached for ${model}`);
   await run("insert into ai_usage(day,model,calls) values(?,?,1) on conflict(day,model) do update set calls=calls+1", quotaDay(), model);
   const ask = () => fetch(`${config.geminiBase}/models/${encodeURIComponent(model)}:generateContent`, {
-    method: "POST", signal: AbortSignal.timeout(180_000),
+    method: "POST", signal: AbortSignal.timeout(280_000),
     headers: { "content-type": "application/json", "x-goog-api-key": config.geminiKey },
     body: JSON.stringify({
       systemInstruction: { parts: [{ text: system }] },
       contents: [{ role: "user", parts: typeof user === "string" ? [{ text: user }] : user }],
-      generationConfig: { responseMimeType: "application/json", responseSchema: schema, temperature, maxOutputTokens: 32768 },
+      generationConfig: { responseMimeType: "application/json", responseSchema: schema, maxOutputTokens: 32768, ...(thinking && /^gemini-[3-9]/.test(model) ? { thinkingConfig: { thinkingLevel: thinking } } : {}) },
     }),
   });
   let res = await ask();
