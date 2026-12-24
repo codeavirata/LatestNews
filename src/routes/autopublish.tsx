@@ -57,11 +57,12 @@ autopublish.get(HOME, async (c) => {
         </div>
       </form>
 
-      <h2>Queue</h2>
-      {queue.length ? <><div className="scroll"><table><thead><tr><th>Story</th><th>Goes out</th><th></th></tr></thead><tbody>{queue.map((r) => <tr key={r.id}><td lang="hi"><a href={`/workspace/edit/${r.id}`}>{r.title}</a></td><td className="nowrap">{when(r.publish_at)}</td><td><Do id={r.id} acts={[["publish", "Publish now"], ["stop", "Stop"]]} /></td></tr>)}</tbody></table></div>
+      <nav className="tabs jump" aria-label="On this page"><a href="#queue">Queue</a><a href="#rules">Rules</a><a href="#decisions">What it decided</a><a href="#down">Take stories down</a></nav>
+      <h2 id="queue">Queue</h2>
+      {queue.length ? <><div className="scroll"><table><thead><tr><th>Story</th><th>Goes out</th><th></th></tr></thead><tbody>{queue.map((r) => <tr key={r.id}><td lang="hi"><a href={`/workspace/edit/${r.id}`}>{r.title}</a></td><td className="nowrap" data-l="Goes out">{when(r.publish_at)}</td><td><Do id={r.id} acts={[["publish", "Publish now"], ["stop", "Stop"]]} /></td></tr>)}</tbody></table></div>
         <form method="post" action={`${HOME}/do`}><button className="quiet danger" name="do" value="empty">Stop all queued stories</button></form></> : <p>Nothing is queued.</p>}
 
-      <h2>Rules</h2>
+      <h2 id="rules">Rules</h2>
       <form className="card" method="post" action={HOME}>
         <p className="msg">Google does not allow ads on automatically generated content that nobody reviews, so this can cost the site its ads and its place in search. Start with a trial run, a few sections and a low daily limit.</p>
         <Pick label="Which stories may go out" name="autopublish_source" value={s.autopublish_source} options={[["official", "Only stories with a government source"], ["any", "Also stories that enough outlets share"]]} />
@@ -78,10 +79,10 @@ autopublish.get(HOME, async (c) => {
         <button>Save rules</button>
       </form>
 
-      <h2>What it decided</h2>
+      <h2 id="decisions">What it decided</h2>
       {rest.length ? <div className="scroll"><table><thead><tr><th>Story</th><th>Result</th><th>Decided</th><th></th></tr></thead><tbody>{rest.map((r) => <tr key={r.id}><td lang="hi"><a href={`/workspace/edit/${r.id}`}>{r.title}</a></td>
-        <td>{state(r)}{r.status === "review" && parseList(r.reasons).map((x) => <span key={x} className="soft" style={{ display: "block" }}>{x}</span>)}</td><td className="nowrap">{when(r.at)}</td><td><Do id={r.id} acts={actsFor(r)} /></td></tr>)}</tbody></table></div> : <p>No decisions yet. They appear here once auto-publish or a trial run is on and the agent has made drafts.</p>}
-      <form className="card" method="post" action={`${HOME}/do`}><h2>Take stories down</h2><p>Unpublishes what auto-publish put out by itself. Stories that a person published stay up. The articles are kept and can be published again.</p>
+        <td>{state(r)}{r.status === "review" && parseList(r.reasons).map((x) => <span key={x} className="soft" style={{ display: "block" }}>{x}</span>)}</td><td className="nowrap" data-l="Decided">{when(r.at)}</td><td><Do id={r.id} acts={actsFor(r)} /></td></tr>)}</tbody></table></div> : <p>No decisions yet. They appear here once auto-publish or a trial run is on and the agent has made drafts.</p>}
+      <form className="card" method="post" action={`${HOME}/do`}><h2 id="down">Take stories down</h2><p>Unpublishes what auto-publish put out by itself. Stories that a person published stay up. The articles are kept and can be published again.</p>
         <div className="acts">{[1, 6, 24].map((h) => <button key={h} className="quiet danger" name="do" value={`down-${h}`}>Last {count(h, "hour")}</button>)}</div></form>
     </Desk>);
 });

@@ -101,3 +101,21 @@ test("only YouTube's player and clean tables pass the filter", () => {
   assert.equal(cleanHtml('<table style="x" onclick="y"><tbody><tr><td colspan="2" style="z"><p>क</p></td></tr></tbody></table>'), '<table><tbody><tr><td colspan="2"><p>क</p></td></tr></tbody></table>');
   assert.equal(plain("<table><tr><td>10</td><td>20</td></tr></table>"), "10\n20");
 });
+test("deleting asks first, keeps live articles unless ticked, and respects who wrote what", async () => {
+  const draft = await article("हटाओ <b>", {}, { status: "draft" }), live = await article("लाइव ख़बर"), gone = (n: number) => one("select 1 from articles where id=?", n).then((r) => !r);
+  const ask = await post("/workspace/bulk", [["do", "delete"], ["back", "/workspace/articles?status=draft"], ["id", String(draft)], ["id", String(live)]], who.editor), at = ask.headers.get("location")!;
+  assert.match(at, /^\/workspace\/delete\?id=/); assert.ok(!(await gone(draft)), "asking deletes nothing");
+  const html = await get(at, who.editor); assert.match(html, /Delete 2 articles\?/); assert.match(html, /हटाओ &lt;b&gt;/); assert.match(html, /Also delete the live article/); assert.ok(!(await gone(draft)), "opening the page deletes nothing");
+  const both = [["back", "/workspace/articles?status=draft"], ["id", String(draft)], ["id", String(live)]] as [string, string][];
+  const r = await post("/workspace/delete", both, who.editor); assert.equal(said(r).get("ok"), "1 article deleted."); assert.match(said(r).get("err")!, /1 article kept/); assert.equal(said(r).get("status"), "draft");
+  assert.ok(await gone(draft)); assert.ok(!(await gone(live)));
+  assert.equal((await one("select detail from audit where action='article.delete' and target=?", `article:${draft}`))!.detail, "हटाओ <b>");
+  const slug = (await one("select slug from articles where id=?", live))!.slug; assert.equal((await app.request(`/news/${slug}`)).status, 200);
+  await post("/workspace/delete", [["id", String(live)], ["live", "1"]], who.editor); assert.ok(await gone(live)); assert.equal((await app.request(`/news/${slug}`)).status, 404);
+  // Writers reach only their own drafts, and nobody is sent to another site.
+  const own = await article("मेरा", { author_id: id.writer }, { status: "draft" }), sent = await article("भेजा", { author_id: id.writer }, { status: "review" }), other = await article("दूसरे का", { author_id: id.editor }, { status: "draft" });
+  assert.match(said(await app.request(`/workspace/delete?id=${other}`, { headers: { cookie: who.writer } })).get("err")!, /only delete your own drafts/);
+  const w = await post("/workspace/delete", [["back", "//evil.example"], ["live", "1"], ["id", String(own)], ["id", String(sent)], ["id", String(other)]], who.writer);
+  assert.match(w.headers.get("location")!, /^\/workspace\/articles\?/); assert.ok(await gone(own)); assert.ok(!(await gone(sent)) && !(await gone(other)));
+  assert.equal((await post("/workspace/delete", { id: String(sent), live: "1" })).status, 401, "signed out"); assert.ok(!(await gone(sent)));
+});

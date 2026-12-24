@@ -37,19 +37,19 @@ admin.get("/admin/analytics", async (c) => {
   const team = await all("select coalesce(u.name,'') name,count(*) made,coalesce(sum((select sum(v.count) from views v where v.article_id=a.id and v.day>=?)),0) n from articles a left join users u on u.id=a.author_id where a.status='published' and a.is_sample=0 and a.published_at>=? group by a.author_id order by made desc limit 30", since, from);
   const c1 = async (q: string, ...a: any[]) => num((await one(q, ...a))!.n);
   return page(c, <Desk title="Analytics" path="/admin/analytics" user={me(c)} {...notes(c)} actions={<nav className="tabs" aria-label="Period">{PERIODS.map((d) => <a key={d} href={`/admin/analytics?days=${d}`} aria-current={days === d ? "page" : undefined}>{d} days</a>)}</nav>}>
-      <dl className="tiles">
+      <div className="sheet"><dl className="figures">
         <div><dt>Page reads, last {days} days</dt><dd>{num(total)}<span className="soft">{change === null ? "No earlier period to compare" : change === 0 ? "Same as the period before" : `${Math.abs(change)}% ${change > 0 ? "more" : "fewer"} than the period before`}</span></dd></div>
         <div><dt>Articles published</dt><dd>{await c1("select count(*) n from articles where status='published' and published_at>=?", from)}</dd></div>
         <div><dt>New accounts</dt><dd>{await c1("select count(*) n from users where created_at>=?", from)}<span className="soft">{await c1("select count(*) n from users")} in all</span></dd></div>
         <div><dt>Newsletter readers</dt><dd>{await c1("select count(*) n from subscribers where status='active'")}</dd></div>
       </dl>
       <h2>Page reads per day</h2>
-      <ReadsChart data={data} />
-      <div className="cols"><section><h2>Most read articles</h2>{top.length ? <table><tbody>{top.map((r) => <tr key={r.slug}><td lang="hi"><a href={`/news/${r.slug}`}>{r.title}</a></td><td className="n">{num(r.n)}</td></tr>)}</tbody></table> : <p>No reads counted yet.</p>}</section>
-        <section><h2>Where readers come from</h2>{refs.length ? <table><tbody>{refs.map((r) => <tr key={r.referrer}><td>{r.referrer || "Direct or unknown"}</td><td className="n">{num(r.n)}</td></tr>)}</tbody></table> : <p>No visits counted yet.</p>}</section>
-        <section><h2>Sections</h2><table><thead><tr><th>Section</th><th className="n">Published</th><th className="n">Reads</th></tr></thead><tbody>{sections.map((r) => <tr key={r.name}><td lang="hi">{r.name}</td><td className="n">{num(r.made)}</td><td className="n">{num(r.n)}</td></tr>)}</tbody></table></section>
-        <section><h2>Bylines</h2>{team.length ? <table><thead><tr><th>Byline</th><th className="n">Published</th><th className="n">Reads</th></tr></thead><tbody>{team.map((r) => <tr key={r.name}><td>{r.name || "News desk"}</td><td className="n">{num(r.made)}</td><td className="n">{num(r.n)}</td></tr>)}</tbody></table> : <p>Nothing was published in this period.</p>}</section></div>
-      <p className="soft">Counted without cookies or personal data. A read counts after four seconds on screen. Known bots are left out.</p>
+      <ReadsChart data={data} /></div>
+      <div className="halves"><section className="sheet"><h2>Most read articles</h2>{top.length ? <table><tbody>{top.map((r) => <tr key={r.slug}><td lang="hi"><a href={`/news/${r.slug}`}>{r.title}</a></td><td className="n">{num(r.n)}</td></tr>)}</tbody></table> : <p>No reads counted yet.</p>}</section>
+        <section className="sheet"><h2>Where readers come from</h2>{refs.length ? <table><tbody>{refs.map((r) => <tr key={r.referrer}><td>{r.referrer || "Direct or unknown"}</td><td className="n">{num(r.n)}</td></tr>)}</tbody></table> : <p>No visits counted yet.</p>}</section>
+        <section className="sheet"><h2>Sections</h2><table><thead><tr><th>Section</th><th className="n">Published</th><th className="n">Reads</th></tr></thead><tbody>{sections.map((r) => <tr key={r.name}><td lang="hi">{r.name}</td><td className="n">{num(r.made)}</td><td className="n">{num(r.n)}</td></tr>)}</tbody></table></section>
+        <section className="sheet"><h2>Bylines</h2>{team.length ? <table><thead><tr><th>Byline</th><th className="n">Published</th><th className="n">Reads</th></tr></thead><tbody>{team.map((r) => <tr key={r.name}><td>{r.name || "News desk"}</td><td className="n">{num(r.made)}</td><td className="n">{num(r.n)}</td></tr>)}</tbody></table> : <p>Nothing was published in this period.</p>}</section></div>
+      <p className="soft" style={{ marginTop: 18 }}>Counted without cookies or personal data. A read counts after four seconds on screen. Known bots are left out.</p>
     </Desk>,
   );
 });
@@ -102,22 +102,23 @@ admin.get("/admin/agent", async (c) => {
   const held = (await one("select count(*) n, count(distinct cluster_id) g from items where page_status<>? and published_at>0", CLEARED))!;
   const runs = await all("select * from agent_runs order by id desc limit 8"), autoCats = parseList(s.autopublish_categories);
   const table = (list: Row[]) => <div className="scroll"><table><thead><tr><th>Outlet and feed</th><th>Last read</th><th className="n">Stories kept</th><th></th></tr></thead><tbody>{list.map((f) => <tr key={f.id}>
-        <td><b lang="hi">{f.outlet}</b>{f.official ? <span className="chip">Government</span> : null}<br /><span className="soft url">{f.url}</span>{f.last_error && <span className="bad">{f.last_error}</span>}</td><td>{when(f.last_ok_at)}</td><td className="n">{f.items}</td>
+        <td><b lang="hi">{f.outlet}</b>{f.official ? <span className="chip">Government</span> : null}<br /><span className="soft url">{f.url}</span>{f.last_error && <span className="bad">{f.last_error}</span>}</td><td data-l="Last read">{when(f.last_ok_at)}</td><td className="n" data-l="Stories kept">{f.items}</td>
         <td><form className="inline" method="post" action={`/admin/agent/feed/${f.id}`}><button className="quiet" name="do" value="test">Read now</button><button className="quiet" name="do" value="toggle">{f.enabled ? "Pause" : "Resume"}</button>{!f.official && <button className="quiet" name="do" value="pages">{f.read_pages ? "Feed only" : "Read full pages"}</button>}<button className="quiet" name="do" value="official">{f.official ? "Not government" : "Mark as government"}</button><button className="quiet danger" name="do" value="delete">Remove</button></form></td></tr>)}</tbody></table></div>;
   const used = [s.agent_model_facts, s.agent_model_write];
   return page(c, <Desk title="News agent" path="/admin/agent" user={me(c)} {...notes(c)} actions={<form method="post" action="/admin/agent/run"><button disabled={agentRunning()}>{agentRunning() ? "Running" : "Run now"}</button></form>}>
       {!config.geminiKey && <p className="msg">No Gemini key on the server yet. The agent can collect and group stories, but it cannot write drafts. Set GEMINI_API_KEY and restart.</p>}
       <p>{s.agent_enabled === "1" ? `Runs every ${s.agent_interval_min} minutes.` : "Not running on a schedule."} Gemini calls today: {await usedToday(used[0])} of {s.agent_daily_calls_facts} for reading and checking, {await usedToday(used[1])} of {s.agent_daily_calls} for writing. Drafts {s.autopublish === "1" ? "can go out without an editor" : "wait for an editor"}: <a href="/admin/autopublish">auto-publish controls</a>.</p>
-      <h2>Stories</h2><p className="soft">Government releases, and events that several outlets reported. Reports of the same event stand under one headline. Collected now: {num(held.n)} reports in {num(held.g)} stories. Each is deleted {s.agent_keep_hours} hours after it was collected.</p>
+      <nav className="tabs jump" aria-label="On this page"><a href="#stories">Stories</a><a href="#sources">Sources</a><a href="#settings">Settings</a><a href="#runs">Recent runs</a></nav>
+      <h2 id="stories">Stories</h2><p className="soft">Government releases, and events that several outlets reported. Reports of the same event stand under one headline. Collected now: {num(held.n)} reports in {num(held.g)} stories. Each is deleted {s.agent_keep_hours} hours after it was collected.</p>
       {stories.length ? <div className="scroll"><table><thead><tr><th>Story</th><th className="n">Sources</th><th>State</th><th></th></tr></thead><tbody>{stories.map((x) => <tr>
-        <td lang="hi">{x.title}{x.note && <span className="soft" lang="en"> {x.note}</span>}<details><summary lang="en">Reports</summary><ul className="plain">{reports.filter((r) => r.cluster_id === x.id).map((r) => <li key={r.url}><a href={r.url} target="_blank" rel="noopener noreferrer"><b>{r.outlet}</b> {r.title}</a></li>)}</ul></details></td><td className="n">{x.outlets}{x.official ? <span className="chip">Government</span> : null}</td><td>{({ new: "Waiting", drafted: "Drafted", thin: "Left", dismissed: "Dismissed" } as any)[x.status]}</td>
+        <td lang="hi">{x.title}{x.note && <span className="soft" lang="en"> {x.note}</span>}<details><summary lang="en">Reports</summary><ul className="plain">{reports.filter((r) => r.cluster_id === x.id).map((r) => <li key={r.url}><a href={r.url} target="_blank" rel="noopener noreferrer"><b>{r.outlet}</b> {r.title}</a></li>)}</ul></details></td><td className="n" data-l="Sources">{x.outlets}{x.official ? <span className="chip">Government</span> : null}</td><td>{({ new: "Waiting", drafted: "Drafted", thin: "Left", dismissed: "Dismissed" } as any)[x.status]}</td>
         <td>{x.article_id ? <a href={`/workspace/edit/${x.article_id}`}>Open draft</a> : x.status !== "dismissed" && <form className="inline" method="post" action={`/admin/agent/story/${x.id}`}><button className="quiet" name="do" value="draft" disabled={!config.geminiKey}>Draft</button><button className="quiet" name="do" value="dismiss">Dismiss</button></form>}</td></tr>)}</tbody></table></div> : <p>No shared stories yet. Press Run now to read the feeds.</p>}
-      <h2>Sources</h2>
+      <h2 id="sources">Sources</h2>
       <p className="soft">The agent reads RSS feeds and obeys each site's robots.txt. Pages marked as paid are always skipped. It reads full pages so it can find every fact, and never copies an outlet's sentences or photos. Some outlets' terms do not allow this, so check them and choose Feed only where needed. Mark a source as government only if its site lets anyone reuse its text and photos: the agent trusts what it says without a second source.</p>
       {table(feeds.filter((f) => !isPib(f.url)))}
       <details><summary>Press Information Bureau: {feeds.filter((f) => isPib(f.url) && f.enabled).length} offices on, {feeds.filter((f) => isPib(f.url) && f.last_error).length} with an error</summary>{table(feeds.filter((f) => isPib(f.url)))}</details>
       <form className="card row" method="post" action="/admin/agent/feed"><Field label="Outlet name" name="outlet" required lang="hi" /><Field label="RSS address" name="url" type="url" required placeholder="https://" /><button>Add source</button></form>
-      <h2>Settings</h2>
+      <h2 id="settings">Settings</h2>
       <form className="card" method="post" action="/admin/agent/settings">
         <Toggle label="Run on a schedule" name="agent_enabled" on={s.agent_enabled === "1"} hint="Drafts go to Review. Nothing is published by this switch." />
         <Area label="Editor's brief" name="agent_brief" value={s.agent_brief || EDITOR_BRIEF} rows={18} description="What Gemini is told about its job as editor of the site. Change it freely, in English or Hindi. Rules on accuracy, attribution and copying are added after it and cannot be removed here. Empty it to get the original back." />
@@ -129,7 +130,7 @@ admin.get("/admin/agent", async (c) => {
           <Field label="Model that finds facts" name="agent_model_facts" value={s.agent_model_facts} required /><Field label="Model that writes" name="agent_model_write" value={s.agent_model_write} required /></div>
         <div className="acts"><button>Save agent settings</button> <button className="quiet" formAction="/admin/agent/models" formNoValidate>Test the Gemini key</button></div>
       </form>
-      <h2>Recent runs</h2>
+      <h2 id="runs">Recent runs</h2>
       {runs.length ? runs.map((r) => <details><summary>{when(r.started_at)}: {r.finished_at ? `${r.fetched} feeds read, ${r.new_items} new reports, ${r.drafted} drafts${r.published ? `, ${r.published} published` : ""}` : "running or interrupted"}</summary><pre lang="hi">{r.log || "No problems."}</pre></details>) : <p>The agent has not run yet.</p>}
     </Desk>,
   );
@@ -192,10 +193,10 @@ admin.get("/admin/users", async (c) => {
   return page(c, <Desk title="Users" path="/admin/users" user={me(c)} {...notes(c)}>
       <form className="card row" method="post" action="/admin/users/invite"><Field label="Email" name="email" type="email" required /><Pick label="Role" name="role" value="writer" options={["writer", "editor", "admin"].map((r) => [r, r])} /><button>Create invite</button></form>
       <p className="soft">Writers submit work for review. Editors review and publish. Admins also manage people, the agent and settings.</p>
-      {inv.length > 0 && <><h2>Open invites</h2><table><tbody>{inv.map((i) => <tr><td>{i.email}</td><td>{i.role}</td><td>Until {when(i.expires_at)}</td></tr>)}</tbody></table></>}
+      {inv.length > 0 && <><h2>Open invites</h2><div className="scroll"><table><tbody>{inv.map((i) => <tr><td>{i.email}</td><td>{i.role}</td><td>Until {when(i.expires_at)}</td></tr>)}</tbody></table></div></>}
       <div className="bar"><h2>People</h2><form><input type="search" name="q" defaultValue={q} placeholder="Find by name or email" aria-label="Find by name or email" /></form></div>
       <div className="scroll"><table><thead><tr><th>Person</th><th>Role</th><th>Last sign-in</th><th></th></tr></thead><tbody>{rows.map((u) => <tr><td><b>{u.name}</b><br /><span className="soft">{u.email}{!u.email_verified && ", email not confirmed"}</span></td>
-        <td><form className="inline" method="post" action={`/admin/users/${u.id}`}><select name="role" defaultValue={u.role} aria-label={`Role of ${u.name}`}>{ROLES.map((r) => <option key={r}>{r}</option>)}</select><button className="quiet" name="do" value="role">Change</button></form></td><td>{when(u.last_login_at)}</td>
+        <td><form className="inline" method="post" action={`/admin/users/${u.id}`}><select name="role" defaultValue={u.role} aria-label={`Role of ${u.name}`}>{ROLES.map((r) => <option key={r}>{r}</option>)}</select><button className="quiet" name="do" value="role">Change</button></form></td><td data-l="Last sign-in">{when(u.last_login_at)}</td>
         <td><form method="post" action={`/admin/users/${u.id}`}><button className={`quiet${u.disabled ? "" : " danger"}`} name="do" value="disable">{u.disabled ? "Allow again" : "Block"}</button></form></td></tr>)}</tbody></table></div>
     </Desk>,
   );
@@ -239,7 +240,7 @@ admin.get("/admin/newsletter", async (c) => {
       <form className="card" method="post" action="/admin/newsletter"><Field label="Subject" name="subject" value={subject} required lang="hi" /><Field label="Opening line" name="intro" value={intro} lang="hi" />
         <div className="acts"><button className="quiet" formAction="/admin/newsletter" formMethod="get">Refresh preview</button> <button className="quiet" name="do" value="test">Send a test to me</button> <button name="do" value="send" disabled={!emailReady() || !n || !d.count || sending}>Send to {num(n)} readers</button></div></form>
       <h2>Preview</h2><Raw className="card mail" html={d.html} />
-      {past.length > 0 && <><h2>Sent</h2><table><tbody>{past.map((p) => <tr><td lang="hi">{p.subject}</td><td>{when(p.created_at)}</td><td>{p.sent_count} sent{p.failed_count ? `, ${p.failed_count} failed` : ""}</td></tr>)}</tbody></table></>}
+      {past.length > 0 && <><h2>Sent</h2><div className="scroll"><table><tbody>{past.map((p) => <tr><td lang="hi">{p.subject}</td><td>{when(p.created_at)}</td><td>{p.sent_count} sent{p.failed_count ? `, ${p.failed_count} failed` : ""}</td></tr>)}</tbody></table></div></>}
       <p><a href="/admin/newsletter/subscribers.csv">Download readers as CSV</a></p>
     </Desk>,
   );
@@ -330,7 +331,7 @@ admin.get("/admin/audit", async (c) => {
 });
 admin.get("/admin/email", async (c) => {
   const rows = await all("select * from outbox order by id desc limit 200");
-  return page(c, <Desk title="Email log" path="/admin/email" user={me(c)}>{!emailReady() && <p className="msg">Email is not set up. Messages are listed here but not sent. Sign-in codes appear in the server log.</p>}<div className="scroll"><table><thead><tr><th>When</th><th>To</th><th>Subject</th><th>Result</th></tr></thead><tbody>{rows.map((r) => <tr><td>{when(r.created_at)}</td><td>{r.to_email}</td><td lang="hi">{r.subject}</td><td>{({ sent: "Sent", failed: "Failed", not_sent: "Not sent" } as any)[r.status]} <span className="bad">{r.error}</span></td></tr>)}</tbody></table></div></Desk>);
+  return page(c, <Desk title="Email log" path="/admin/email" user={me(c)}>{!emailReady() && <p className="msg">Email is not set up. Messages are listed here but not sent. Sign-in codes appear in the server log.</p>}{rows.length ? <div className="scroll"><table><thead><tr><th>When</th><th>To</th><th>Subject</th><th>Result</th></tr></thead><tbody>{rows.map((r) => <tr><td>{when(r.created_at)}</td><td>{r.to_email}</td><td lang="hi">{r.subject}</td><td>{({ sent: "Sent", failed: "Failed", not_sent: "Not sent" } as any)[r.status]} <span className="bad">{r.error}</span></td></tr>)}</tbody></table></div> : <p>No email has gone out yet.</p>}</Desk>);
 });
 export const BACKUP_TABLES = ["settings", "categories", "users", "series", "media", "articles", "versions", "corrections", "notes", "assignments", "bookmarks", "subscribers", "newsletters", "messages", "views", "page_views", "audit", "feeds", "auto_decisions"];
 admin.get("/admin/backup", async (c) => page(c, <Desk title="Backup" path="/admin/backup" user={me(c)}>
