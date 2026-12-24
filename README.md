@@ -76,6 +76,15 @@ Staff land on the dashboard at `/workspace` after signing in, and `/admin` leads
 - Articles can hold YouTube videos and tables. `cleanHtml` in `src/lib/text.ts` decides what HTML an article may contain, and the security policy in `src/app.tsx` allows frames from YouTube's player only.
 - The home page order is the `featured` column: 1 is the lead, 2 to 9 follow, 0 means not picked.
 
+## Security
+
+- Passwords are stored only as salted scrypt hashes, never as text. The cost is part of each hash. Raise `COST` in `src/lib/auth.ts` and each password moves to the new cost at its owner's next sign-in. One-time codes, invites and sign-in cookies are stored as hashes too.
+- Every value from a visitor goes to the database as a bound `?`, never inside the SQL text. Anything put into a query with `${}` must be a fixed word from the code.
+- Pages escape everything by default. Article HTML passes `cleanHtml` first, and the security policy in `src/app.tsx` blocks scripts from elsewhere. Pages in `PRIVATE` keep the strictest policy when ads are on, so add new private pages there.
+- Sign-in attempts are limited by address and by account. Staff sign-ins last 7 days, readers' 30. Staff sign-ins and failed attempts appear in Admin > Audit log.
+- Staff confirm each password sign-in with an emailed code once email is set up. Until then the password is the only lock.
+- `test/security.test.ts` runs the attacks. `.github/dependabot.yml` opens pull requests for package updates.
+
 ## Rules the agent keeps
 
 - It drafts only when at least two outlets report an event and at least three facts appear in more than one of them.

@@ -6,7 +6,7 @@ import { getCookie, setCookie, deleteCookie } from "hono/cookie";
 import { config, isHttps } from "../config.ts";
 import { all, audit, categories, now, one, run, settings, type Row } from "../db.ts";
 import type { Env } from "../types.ts";
-import { atLeast, checkPassword, clientIp, endSession, hashPassword, issueCode, limited, passwordProblem, sha, startSession, uniqueUserSlug, useCode, validEmail } from "../lib/auth.ts";
+import { atLeast, checkPassword, clientIp, endSession, hashPassword, issueCode, limited, needsRehash, passwordProblem, sha, startSession, uniqueUserSlug, useCode, validEmail } from "../lib/auth.ts";
 import { emailReady, mailLayout, sendMail } from "../lib/email.ts";
 import { parseList } from "../lib/text.ts";
 import { Area, Check, Field, Pick, Submit } from "../views/form.tsx";
@@ -16,9 +16,9 @@ import { subscribe } from "./public.tsx";
 
 export const account = new Hono<Env>();
 const form = async (c: Context) => { const b = await c.req.parseBody({ all: true }); return { raw: b, get: (k: string, n = 200) => String([b[k]].flat()[0] ?? "").trim().slice(0, n), list: (k: string) => [b[k] ?? []].flat().map(String) }; };
-/** Only paths on this site, so a crafted link cannot send people elsewhere after sign-in. */
 /** Staff land in the newsroom unless they were on their way somewhere else. */
 const land = (next: string, u: Row) => (next === "/account" && atLeast(u, "writer") ? "/workspace" : next);
+/** Only paths on this site, so a crafted link cannot send people elsewhere after sign-in. */
 const safeNext = (n: string | undefined) => (n && /^\/(?![/\\])[^\s\\]*$/.test(n) ? n : "/account");
 
 const Shell = async ({ title, path, user, msg, err, children }: any) => (
@@ -33,6 +33,13 @@ const Shell = async ({ title, path, user, msg, err, children }: any) => (
 async function mailCode(email: string, purpose: string) {
   const s = await settings(), code = await issueCode(email, purpose);
   await sendMail(email, `${s.site_name}: आपका कोड`, mailLayout(s.site_name, `<p>आपका एक बार का कोड है:</p><p style="font-size:30px;font-weight:700;letter-spacing:6px">${code}</p><p>यह 10 मिनट तक चलेगा। इसे किसी को न बताएं। अगर आपने यह नहीं मांगा, तो इस ईमेल को छोड़ दें।</p>`), { secret: code });
+}
+/** Sends without keeping the page waiting: a slower answer would show that the account exists. */
+const mailLater = (email: string, purpose: string) => void mailCode(email, purpose).catch((e) => console.error("mail", e));
+/** Tells the owner, in case it was not them. */
+async function mailChanged(email: string) {
+  const s = await settings();
+  await sendMail(email, `${s.site_name}: पासवर्ड बदल गया`, mailLayout(s.site_name, `<p>आपके खाते का पासवर्ड अभी बदला गया है। अगर यह आपने नहीं किया, तो तुरंत <a href="${config.siteUrl}/forgot">नया पासवर्ड बनाएं</a>।</p>`));
 }
 const BAD = "ईमेल या पासवर्ड सही नहीं है।";
 const SLOW = "बहुत सारी कोशिशें हुईं। 15 मिनट बाद फिर कोशिश करें।";
@@ -54,10 +61,10 @@ const Login = (p: { next: string; err?: string; msg?: string; email?: string }) 
   </Shell>
 );
 const CodeForm = (p: { email: string; next: string; purpose: "login" | "signup"; err?: string }) => (
-  <Shell title="कोड लिखें" path="/login" user={null} err={p.err} msg={p.err ? undefined : `${p.email} पर 6 अंकों का कोड भेजा गया है। अगर इस पते से खाता है, तो कुछ ही देर में मिल जाएगा।`}>
+  <Shell title="कोड लिखें" path="/login" user={null} err={p.err} msg={p.err ? undefined : `${p.email} पर 8 अंकों का कोड भेजा गया है। अगर इस पते से खाता है, तो कुछ ही देर में मिल जाएगा।`}>
     <form className="form" method="post" action="/login/verify">
       <input type="hidden" name="email" value={p.email} /><input type="hidden" name="next" value={p.next} /><input type="hidden" name="purpose" value={p.purpose} />
-      <Field label="कोड" name="code" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9 ]{6,7}" required hasAutoFocus />
+      <Field label="कोड" name="code" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9 ]{8,9}" required hasAutoFocus />
       <Submit label="आगे बढ़ें" />
     </form>
     <p><a href="/login">दूसरा कोड मंगाएं</a></p>
@@ -68,7 +75,11 @@ account.post("/login", async (c) => {
   const f = await form(c), email = f.get("email").toLowerCase(), next = safeNext(f.get("next"));
   if ((await limited(`login:${clientIp(c)}`, 20, 15 * 60e3)) || (await limited(`login:${email}`, 8, 15 * 60e3))) return page(c, <Login next={next} email={email} err={SLOW} />, 429);
   const u = await one("select * from users where email=? and disabled=0", email);
-  if (!(await checkPassword(f.get("password"), u?.password_hash)) || !u) return page(c, <Login next={next} email={email} err={BAD} />, 401);
+  if (!(await checkPassword(f.get("password"), u?.password_hash)) || !u) {
+    if (atLeast(u, "writer")) await audit(null, "account.sign_in_failed", `user:${u!.id}`);
+    return page(c, <Login next={next} email={email} err={BAD} />, 401);
+  }
+  if (needsRehash(u.password_hash)) await run("update users set password_hash=? where id=?", await hashPassword(f.get("password")), u.id);
   if (!u.email_verified) { await mailCode(email, "signup"); return page(c, <CodeForm email={email} next={next} purpose="signup" />); }
   // Staff accounts can publish, so they also confirm with a code whenever email works.
   if (atLeast(u, "writer") && emailReady()) { await mailCode(email, "login"); return page(c, <CodeForm email={email} next={next} purpose="login" />); }
@@ -79,7 +90,7 @@ account.post("/login/code", async (c) => {
   const f = await form(c), email = f.get("email").toLowerCase(), next = safeNext(f.get("next"));
   if (!validEmail(email)) return page(c, <Login next={next} err="पहले अपना ईमेल लिखें।" />, 400);
   if ((await limited(`code:${clientIp(c)}`, 10, 15 * 60e3)) || (await limited(`code:${email}`, 4, 15 * 60e3))) return page(c, <Login next={next} email={email} err={SLOW} />, 429);
-  if (await one("select 1 from users where email=? and disabled=0 and email_verified=1", email)) await mailCode(email, "login");
+  if (await one("select 1 from users where email=? and disabled=0 and email_verified=1", email)) mailLater(email, "login");
   return page(c, <CodeForm email={email} next={next} purpose="login" />);
 });
 account.post("/login/verify", async (c) => {
@@ -127,7 +138,7 @@ const Signup = async (p: { err?: string; u?: Row }) => (
 account.get("/signup", (c) => (c.get("user") ? c.redirect("/account") : page(c, <Signup />)));
 account.post("/signup", async (c) => {
   const f = await form(c), email = f.get("email").toLowerCase(), pw = f.get("password", 300), p = await profileOf(f);
-  const err = !validEmail(email) ? "ईमेल सही नहीं है।" : passwordProblem(pw) || (!p.name ? "अपना नाम लिखें।" : !p.occupation ? "पेशा चुनें।" : f.get("terms") !== "1" ? "खाता बनाने के लिए शर्तें मानना ज़रूरी है।" : "");
+  const err = !validEmail(email) ? "ईमेल सही नहीं है।" : passwordProblem(pw, email) || (!p.name ? "अपना नाम लिखें।" : !p.occupation ? "पेशा चुनें।" : f.get("terms") !== "1" ? "खाता बनाने के लिए शर्तें मानना ज़रूरी है।" : "");
   if (err) return page(c, <Signup err={err} u={{ email, ...p }} />, 400);
   if ((await limited(`signup:${clientIp(c)}`, 8, 3600e3))) return page(c, <Signup err={SLOW} u={{ email, ...p }} />, 429);
   const hash = await hashPassword(pw), old = await one("select id,email_verified from users where email=?", email);
@@ -158,18 +169,18 @@ const Reset = (p: { email: string; err?: string }) => (
 account.get("/forgot", (c) => page(c, <Shell title="पासवर्ड भूल गए" path="/forgot" user={null}><form className="form" method="post" action="/forgot"><Field label="ईमेल" name="email" type="email" required autoComplete="email" /><Submit label="कोड भेजें" /></form></Shell>));
 account.post("/forgot", async (c) => {
   const email = (await form(c)).get("email").toLowerCase();
-  if (!(await limited(`forgot:${clientIp(c)}`, 8, 15 * 60e3)) && !(await limited(`forgot:${email}`, 3, 15 * 60e3)) && (await one("select 1 from users where email=? and disabled=0", email))) await mailCode(email, "reset");
+  if (!(await limited(`forgot:${clientIp(c)}`, 8, 15 * 60e3)) && !(await limited(`forgot:${email}`, 3, 15 * 60e3)) && (await one("select 1 from users where email=? and disabled=0", email))) mailLater(email, "reset");
   return page(c, <Reset email={email} />);
 });
 account.post("/reset", async (c) => {
-  const f = await form(c), email = f.get("email").toLowerCase(), pw = f.get("password", 300), bad = passwordProblem(pw);
+  const f = await form(c), email = f.get("email").toLowerCase(), pw = f.get("password", 300), bad = passwordProblem(pw, email);
   if (bad) return page(c, <Reset email={email} err={bad} />, 400);
   if ((await limited(`reset:${clientIp(c)}`, 20, 15 * 60e3)) || !(await useCode(email, "reset", f.get("code")))) return page(c, <Reset email={email} err="कोड सही नहीं है या उसका समय निकल गया।" />, 401);
   const u = await one("select id from users where email=? and disabled=0", email);
   if (!u) return c.redirect("/login", 303);
   await run("update users set password_hash=?,email_verified=1 where id=?", await hashPassword(pw), u.id);
   await run("delete from sessions where user_id=?", u.id);
-  await audit(u.id, "account.password_reset");
+  await audit(u.id, "account.password_reset"); await mailChanged(email);
   return page(c, <Login next="/account" email={email} msg="पासवर्ड बदल गया। अब लॉग इन करें।" />);
 });
 
@@ -191,7 +202,7 @@ account.get("/invite/:t", async (c) => { const inv = await findInvite(c.req.para
 account.post("/invite/:t", async (c) => {
   const t = c.req.param("t"), inv = await findInvite(t), f = await form(c);
   if (!inv) return page(c, <Expired />, 404);
-  const err = passwordProblem(f.get("password", 300)) || (!f.get("name") ? "अपना नाम लिखें।" : f.get("terms") !== "1" ? "शर्तें मानना ज़रूरी है।" : "");
+  const err = passwordProblem(f.get("password", 300), inv.email) || (!f.get("name") ? "अपना नाम लिखें।" : f.get("terms") !== "1" ? "शर्तें मानना ज़रूरी है।" : "");
   if (err) return page(c, <Invite inv={inv} t={t} err={err} />, 400);
   const name = f.get("name", 80), hash = await hashPassword(f.get("password", 300)), slug = await uniqueUserSlug(name);
   if (!(await run("update invites set used_at=? where token_hash=? and used_at is null", now(), sha(t))).changes) return page(c, <Expired />, 404);
@@ -257,7 +268,7 @@ account.get("/account", async (c) => {
   const u = c.get("user")!, q = c.req.query("done");
   const sub = await one("select status from subscribers where email=?", u.email);
   const msg = q === "profile" ? "जानकारी सहेज ली गई।" : q === "password" ? "पासवर्ड बदल गया।" : q === "newsletter" ? (sub?.status === "pending" ? "पुष्टि का लिंक ईमेल पर भेजा गया है।" : "न्यूज़लेटर की पसंद बदल गई।") : "";
-  const err = q === "badpass" ? "मौजूदा पासवर्ड सही नहीं है, या नया पासवर्ड 10 अक्षर से छोटा है।" : q === "lastadmin" ? "आप अकेले एडमिन हैं। पहले किसी और को एडमिन बनाएं।" : "";
+  const err = q === "badpass" ? "मौजूदा पासवर्ड सही नहीं है, या नया पासवर्ड 10 अक्षर से छोटा या बहुत आसान है।" : q === "lastadmin" ? "आप अकेले एडमिन हैं। पहले किसी और को एडमिन बनाएं।" : "";
   return page(c, <Shell title="मेरा खाता" path="/account" user={u} msg={msg} err={err}>
       <p className="lede">{u.email}</p>
       {atLeast(u, "writer") && <Button size="lg" label="Workspace खोलें" href="/workspace" />}
@@ -270,7 +281,7 @@ account.get("/account", async (c) => {
         <Field label="नया पासवर्ड" name="new" type="password" required minLength={10} autoComplete="new-password" /><Button type="submit" size="lg" label="पासवर्ड बदलें" />
       </form>
       <Heading>आपका डेटा</Heading>
-      <div className="actions"><Button size="lg" label="मेरी जानकारी डाउनलोड करें" href="/account/export" /><form method="post" action="/logout"><Button type="submit" size="lg" label="लॉग आउट" /></form></div>
+      <div className="actions"><Button size="lg" label="मेरी जानकारी डाउनलोड करें" href="/account/export" /><form method="post" action="/logout"><Button type="submit" size="lg" label="लॉग आउट" /></form><form method="post" action="/account/logout-all"><Button type="submit" size="lg" label="सभी डिवाइस से लॉग आउट" /></form></div>
       <details><summary>खाता मिटाएं</summary><form className="form" method="post" action="/account/delete" style={{ marginTop: "1rem" }}><p>खाता और सहेजी ख़बरें हमेशा के लिए मिट जाएंगी।</p><Check name="sure" required>हां, मेरा खाता मिटा दें</Check><Submit label="खाता मिटाएं" /></form></details>
     </Shell>,
   );
@@ -287,12 +298,17 @@ account.post("/account/newsletter", async (c) => {
 });
 account.post("/account/password", async (c) => {
   const u = c.get("user")!, f = await form(c), pw = f.get("new", 300);
-  if (passwordProblem(pw) || (await limited(`pw:${u.id}`, 8, 15 * 60e3)) || (u.password_hash && !(await checkPassword(f.get("old", 300), u.password_hash)))) return c.redirect("/account?done=badpass", 303);
+  if (passwordProblem(pw, u.email) || (await limited(`pw:${u.id}`, 8, 15 * 60e3)) || (u.password_hash && !(await checkPassword(f.get("old", 300), u.password_hash)))) return c.redirect("/account?done=badpass", 303);
   await run("update users set password_hash=? where id=?", await hashPassword(pw), u.id);
   await run("delete from sessions where user_id=?", u.id);
   await startSession(c, u.id);
-  await audit(u.id, "account.password_change");
+  await audit(u.id, "account.password_change"); await mailChanged(u.email);
   return c.redirect("/account?done=password", 303);
+});
+account.post("/account/logout-all", async (c) => {
+  const u = c.get("user")!;
+  await endSession(c); await run("delete from sessions where user_id=?", u.id); await audit(u.id, "account.sign_out_everywhere");
+  return c.redirect("/login", 303);
 });
 account.get("/account/export", async (c) => {
   const { password_hash, google_sub, ...u } = c.get("user")!;
