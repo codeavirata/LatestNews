@@ -377,6 +377,11 @@ body.wide { display: block; }
 .idea { padding: 12px 0; border-top: 1px solid var(--color-border); }
 .idea p { margin: 2px 0 6px; white-space: pre-line; }
 #assist { margin-top: 12px; }
+.tip { padding: 14px 0; border-top: 1px solid var(--line); }
+.tip:first-child { border-top: 0; padding-top: 4px; }
+.tip p { margin: 2px 0 6px; white-space: pre-line; overflow-wrap: anywhere; }
+.tip s { color: var(--color-text-secondary); }
+.panel .tip button:not([class*="astryx"]) { min-height: 38px; padding-inline: 14px; }
 .talk p { margin: 2px 0 0; white-space: pre-wrap; }
 .panel { border-radius: var(--r); background: var(--sheet); }
 .panel > * { margin: 0; padding: 0 20px; }

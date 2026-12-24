@@ -7,7 +7,8 @@ import { atLeast, limited, requireRole } from "../lib/auth.ts";
 import { hasAi, usesClaude } from "../agent/ai.ts";
 import { later, redraft } from "../agent/run.ts";
 import { DONE, rewording, startReword } from "../agent/reword.ts";
-import { assist, canAssist } from "../agent/assist.ts";
+import { advise, assist, canAssist } from "../agent/assist.ts";
+import { QuotaError } from "../agent/gemini.ts";
 import { blockers, createArticle, fullArticle, listPublished, publish, removeArticle, runChecks, saveArticle, search, snapshot, unpublish, wouldBlock, type ArticleInput } from "../lib/content.ts";
 import { dayKey, parseList, plain, slugify } from "../lib/text.ts";
 import { articlePage } from "./public.tsx";
@@ -214,11 +215,15 @@ workspace.get("/workspace/edit/:id", async (c) => {
           {heads && <Box title="Headlines to choose from" open={!k.tooClose} note={Math.min(3, extra.headlines.length)}>
             {extra.headlines.slice(0, 3).map((h: string, i: number) => <div className="idea" key={i}><span className="soft">{["Sharp and direct", "Angle", "For search"][i]}</span><p lang="hi">{h}</p><button type="button" className="quiet" data-headline={h}>Use this</button></div>)}
           </Box>}
-          <Box title="Ask AI for help">
-            {hasAi() ? <><p className="soft">Nothing changes until you press Use.</p>
-              <div className="asks"><button type="button" className="quiet" data-assist="headlines">Suggest headlines</button><button type="button" className="quiet" data-assist="summary">Suggest a summary and key points</button><button type="button" className="quiet" data-assist="search">Suggest tags and Google text</button></div>
-              <div id="assist" role="status"></div>
-              <p className="soft">The text goes to {usesClaude(await settings()) ? "Claude, made by Anthropic" : "Google Gemini, and on its free plan Google may use it"}, so leave out anything confidential.</p></> : <p className="soft">Available once an AI key is set on the server.</p>}
+          <Box title="AI suggestions" note={<span id="tips-n"></span>} open={!items.length && !heads && !talk.length}>
+            {hasAi() ? <>
+              <p className="soft" id="tips-line" role="status"></p>
+              <div id="tips"></div>
+              <div className="acts"><button type="button" className="quiet" id="tips-now">Look now</button><button type="button" id="tips-all" hidden>Fill all empty fields</button></div>
+              <label className="toggle"><input type="checkbox" id="tips-on" defaultChecked /><span>Suggest while I write<span className="soft">Nothing in the article changes until you press a button.</span></span></label>
+              <details><summary>Ask for something else</summary><div className="asks"><button type="button" className="quiet" data-assist="headlines">Suggest headlines</button><button type="button" className="quiet" data-assist="summary">Suggest a summary and key points</button><button type="button" className="quiet" data-assist="search">Suggest tags and Google text</button></div>
+              <div id="assist" role="status"></div></details>
+              <p className="soft">While this is on, or when you press a button here, the text goes to {usesClaude(await settings()) ? "Claude, made by Anthropic" : "Google Gemini, and on its free plan Google may use it"}, so leave out anything confidential.</p></> : <p className="soft">Available once an AI key is set on the server.</p>}
           </Box>
           <Box title="Key points and tags">
             <div className="field"><label htmlFor="points">Key points, one per line</label><textarea id="points" lang="hi" rows={4} defaultValue={parseList(a.key_points).join("\n")} /><span className="soft">Shown in a box above the story.</span></div>
@@ -349,6 +354,16 @@ workspace.post("/workspace/api/:id/:act", async (c) => {
   }
   if (act === "assist") {
     const kind = String(b.kind), text = { title: String(b.title ?? "").slice(0, 300), dek: String(b.dek ?? "").slice(0, 500), body: String(b.body ?? "").slice(0, 60000) };
+    if (kind === "all") {
+      const auto = b.auto === true, cats = await categories();
+      if (plain(text.body).length < 200) return no("Write at least 200 characters first, so there is something to go on.");
+      if (await limited(`advise${auto ? "-auto" : ""}:${u.id}`, 30, 3600e3)) return c.json({ error: "That is 30 looks in an hour. Suggestions come back later.", rest: true }, 429);
+      try { return c.json(await advise({ ...text, section: String(b.section ?? "") }, Array.isArray(b.want) ? b.want.map(String) : [], cats.map((x) => ({ slug: x.slug, name: x.name })), auto)); }
+      catch (e) {
+        if (!(e instanceof QuotaError)) return no("The AI could not read the article this time.");
+        return c.json({ error: /^Half/.test(e.message) ? "Suggestions have paused, because half of today's AI limit is used and the news agent needs the rest. You can still press Look now." : `The AI limit is used up for now, so suggestions have paused.${atLeast(u, "admin") ? " You can choose another AI under News agent." : ""}`, rest: true }, 429);
+      }
+    }
     if (!canAssist(kind)) return no("Unknown suggestion.", 400);
     if (plain(text.body).length < 200) return no("Write at least 200 characters first, so there is something to go on.");
     if (await limited(`assist:${u.id}`, 30, 3600e3)) return no("That is 30 suggestions in an hour. Try again later.");

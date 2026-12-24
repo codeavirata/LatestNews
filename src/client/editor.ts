@@ -220,7 +220,7 @@ function start() {
   function touch() { dirty = edited = true; seo(); if (st.live) return say("Changes are not live yet"); say("Not saved yet"); clearTimeout(timer); timer = window.setTimeout(() => save(), 2000); }
   addEventListener("beforeunload", (e) => { if (dirty) e.preventDefault(); });
   addEventListener("keydown", (e) => { if ((e.ctrlKey || e.metaKey) && e.key === "s") { e.preventDefault(); save(st.live); } if (e.key === "Escape" && document.body.classList.contains("focus")) document.body.classList.remove("focus"); });
-  document.querySelectorAll("#composer input,#composer textarea,#composer select").forEach((el) => { if (!["keyword", "correction", "new-note"].includes(el.id)) el.addEventListener("input", touch); });
+  document.querySelectorAll("#composer input,#composer textarea,#composer select").forEach((el) => { if (!["keyword", "correction", "new-note", "tips-on"].includes(el.id)) el.addEventListener("input", touch); });
   $("#keyword").addEventListener("input", seo);
   async function act(name: string, body: object = {}) {
     if (!st.live && !(await save())) return;
@@ -272,11 +272,12 @@ function start() {
     const r = await fetch(`/workspace/api/${st.id}/${name}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(data) }).catch(() => null);
     return (await r?.json().catch(() => null)) ?? { error: "That did not work. Check your connection and try again." };
   };
-  on("#add-note", async () => {
-    const box = $("#new-note") as HTMLTextAreaElement, r = await send("note", { note: box.value }); if (r.error) return say(r.error, true);
+  async function addNote(note: string): Promise<boolean> {
+    const r = await send("note", { note }); if (r.error) { say(r.error, true); return false; }
     const li = document.createElement("li"), b = document.createElement("b"), t = document.createElement("span"), p = document.createElement("p");
-    b.textContent = r.name; t.className = "soft"; t.textContent = ` ${r.at}`; p.lang = "hi"; p.textContent = r.body; li.append(b, t, p); $("#notes").append(li); box.value = "";
-  });
+    b.textContent = r.name; t.className = "soft"; t.textContent = ` ${r.at}`; p.lang = "hi"; p.textContent = r.body; li.append(b, t, p); $("#notes").append(li); return true;
+  }
+  on("#add-note", async () => { const box = $("#new-note") as HTMLTextAreaElement; if (await addNote(box.value)) box.value = ""; });
   async function here() {
     if (document.visibilityState !== "visible") return;
     const { others = [] } = await send("here", {}), line = $("#others");
@@ -300,6 +301,79 @@ function start() {
     }));
     if (!rows.length) box.textContent = "No suggestions came back. Try again.";
   }));
+
+  /* ---- suggestions that come by themselves ---- */
+  // After a pause in typing the whole article goes out once, and what comes back waits in the list. Nothing is written until a button is pressed.
+  const PAUSE = 6000, GAP = 60e3, ENOUGH = 200, FEW = 3;
+  type Advice = { fixes: { find: string; replace: string; why: string }[]; review: string[]; notes: string[]; key_points: string[]; tags: string[] } & Record<"title" | "dek" | "section" | "photo" | "seo_title" | "seo_description" | "slug", string>;
+  type Tip = { id: string; label: string; text: string; was?: string; why?: string; act?: string; lang?: string; fills?: () => boolean; use?: () => void | boolean | "stay" | Promise<void | boolean | "stay"> };
+  const letters = () => editor.getText().trim().length, gone = new Set<string>(), empty = (id: string) => !val(id).trim() && !($(id) as HTMLInputElement).disabled;
+  let tips: Tip[] = [], pause = 0, last = 0, seen = st.body.length ? letters() : 0, typed = 0, reading = false, resting = false, wide = false;
+  const tipLine = (t: string, bad = false) => { const l = $("#tips-line"); l.textContent = t; l.hidden = !t; l.classList.toggle("bad", bad); };
+  /** Swaps one passage of the story, and keeps its bold or link. False when the writer has changed it since. */
+  function swap(find: string, replace: string): boolean {
+    let at: [number, number] | null = null;
+    editor.state.doc.descendants((node, pos) => {
+      if (at || !node.isTextblock) return !at;
+      const i = node.textBetween(0, node.content.size, "\n", "\n").indexOf(find); if (i >= 0) at = [pos + 1 + i, pos + 1 + i + find.length]; return false;
+    });
+    if (!at) return false;
+    editor.view.dispatch(editor.state.tr.insertText(replace, at[0], at[1]).scrollIntoView()); return true;
+  }
+  function drawTips() {
+    const box = $("#tips"), n = tips.length; $("#tips-n").textContent = n ? `${n} new` : "";
+    box.replaceChildren(...(wide ? tips : tips.slice(0, FEW)).map((t) => {
+      const d = document.createElement("div"), l = document.createElement("span"), p = document.createElement("p"), acts = document.createElement("div"); d.className = "tip"; l.className = "soft"; l.textContent = t.label; p.textContent = t.text; p.lang = t.lang ?? "hi"; acts.className = "acts"; d.append(l);
+      if (t.was) { const w = document.createElement("p"), x = document.createElement("s"); w.lang = "hi"; x.textContent = t.was; w.append(x); d.append(w); }
+      d.append(p); if (t.why) { const w = document.createElement("p"); w.className = "soft"; w.textContent = t.why; d.append(w); }
+      const drop = () => { gone.add(t.id); tips = tips.filter((x) => x !== t); drawTips(); if (!tips.length) tipLine("All done. New suggestions come when you write more."); };
+      const button = (name: string, f: () => void) => { const b = document.createElement("button"); b.type = "button"; b.className = "quiet"; b.textContent = name; b.setAttribute("aria-label", `${name}: ${t.label}`); b.onclick = f; acts.append(b); };
+      if (t.use) button(t.act ?? "Use this", async () => { const how = await t.use!(); if (how === "stay") return; if (how === false) { acts.replaceChildren("You have already changed this."); setTimeout(drop, 2500); } else drop(); });
+      button(t.use ? "Ignore" : "Done", drop); d.append(acts); return d;
+    }));
+    if (!wide && n > FEW) { const b = document.createElement("button"); b.type = "button"; b.className = "quiet rest"; b.textContent = `Show ${n - FEW} more`; b.onclick = () => { wide = true; drawTips(); }; box.append(b); }
+    $("#tips-all").hidden = tips.filter((t) => t.fills?.()).length < 2;
+  }
+  function toTips(r: Advice): Tip[] {
+    const out: Tip[] = [], field = (key: string, id: string, label: string, v: string) => { if (v && empty(id)) out.push({ id: `${key}:${v}`, label, text: v, fills: () => empty(id), use: () => fill(key, v) }); };
+    for (const f of r.fixes) out.push({ id: `fix:${f.find}`, label: "Better wording", was: f.find, text: f.replace, why: f.why, use: () => swap(f.find, f.replace) });
+    for (const t of r.review) out.push({ id: `review:${t}`, label: "Check before you publish", text: t, lang: "en" });
+    if (r.title) out.push({ id: `title:${r.title}`, label: "Headline", text: r.title, fills: () => empty("#title"), use: () => fill("headlines", r.title) });
+    field("dek", "#dek", "Summary line", r.dek); field("key_points", "#points", "Key points", r.key_points.join("\n")); field("tags", "#tags", "Tags", r.tags.join(", "));
+    const google = ([["seo_title", "#seo-title", r.seo_title], ["seo_description", "#seo-desc", r.seo_description], ["slug", "#slug", r.slug]] as const).filter(([, id, v]) => v && empty(id));
+    if (google.length) out.push({ id: `google:${google.map((x) => x[2]).join()}`, label: "How it looks on Google", text: google.map((x) => x[2]).join("\n"), fills: () => google.some(([, id]) => empty(id)), use: () => google.forEach(([k, id, v]) => { if (empty(id)) fill(k, v); }) });
+    const cat = $("#category") as HTMLSelectElement, name = [...cat.options].find((o) => o.value === r.section)?.text;
+    if (name && cat.value !== r.section) out.push({ id: `section:${r.section}`, label: "Section", text: name, act: "Move it there", use: () => { cat.value = r.section; cat.dispatchEvent(new Event("input", { bubbles: true })); } });
+    if (r.photo && !cover) out.push({ id: "photo", label: "Cover photo idea", text: r.photo, act: "Choose a photo", use: () => $("#pick-cover").click() });
+    for (const t of r.notes) out.push({ id: `note:${t}`, label: "Note for the team", text: t, act: "Add to team notes", use: async () => (await addNote(t)) || "stay" });
+    return out.filter((t) => !gone.has(t.id));
+  }
+  async function look(byItself: boolean) {
+    if (reading) return; clearTimeout(pause);
+    if (letters() < ENOUGH) return tipLine("Write a little more first, at least 200 letters.");
+    reading = true; ($("#tips-now") as HTMLButtonElement).disabled = true; tipLine("Reading your article"); last = Date.now(); seen = letters(); typed = 0;
+    const want = [["dek", "#dek"], ["key_points", "#points"], ["tags", "#tags"]].filter(([, id]) => empty(id)).map(([k]) => k);
+    if (["#seo-title", "#seo-desc", "#slug"].some(empty)) want.push("google"); if (!cover) want.push("photo");
+    const r = await send("assist", { kind: "all", auto: byItself, want, title: val("#title"), dek: val("#dek"), section: val("#category"), body: editor.getHTML() });
+    reading = false; ($("#tips-now") as HTMLButtonElement).disabled = false;
+    if (r.error) { resting = !!r.rest; return tipLine(r.error, !byItself && !r.rest); }
+    resting = false; wide = false; tips = toTips(r); drawTips(); tipLine(tips.length ? "" : "Looks good. Nothing to suggest right now.");
+    if (typed) plan();
+  }
+  /** Waits for a pause, for enough new text, and for a minute since the last look. */
+  function plan() {
+    clearTimeout(pause); if (!$("#tips-on") || !($("#tips-on") as HTMLInputElement).checked || resting || reading) return;
+    if (letters() < ENOUGH || (last && typed < 40 && Math.abs(letters() - seen) < 120)) return;
+    pause = window.setTimeout(() => { if (document.visibilityState === "visible") void look(true); }, Math.max(PAUSE, last + GAP - Date.now()));
+  }
+  if ($("#tips")) {
+    const box = $("#tips-on") as HTMLInputElement, idle = () => tipLine(box.checked ? "Write a few lines and pause. Suggestions appear here by themselves." : "Press Look now when you want suggestions.");
+    try { box.checked = localStorage.getItem("suggest") !== "off"; } catch { /* The choice is then not remembered. */ }
+    box.addEventListener("change", (e) => { e.stopPropagation(); try { localStorage.setItem("suggest", box.checked ? "on" : "off"); } catch { /* As above. */ } if (!tips.length) idle(); plan(); });
+    on("#tips-now", () => void look(false));
+    on("#tips-all", () => { for (const t of tips.filter((x) => x.fills?.())) { void t.use!(); gone.add(t.id); tips = tips.filter((x) => x !== t); } drawTips(); if (!tips.length) tipLine("All done. New suggestions come when you write more."); });
+    editor.on("update", () => { typed++; plan(); }); idle();
+  }
   twice("#unpublish", "unpublish"); twice("#delete", "delete");
   on("#focus", () => document.body.classList.toggle("focus"));
   const preview = async () => { if (!st.live) await save(); $<HTMLIFrameElement>("#d-preview iframe").src = `/workspace/preview/${st.id}?t=${Date.now()}`; dialog("#d-preview").showModal(); };
