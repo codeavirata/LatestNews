@@ -1,6 +1,7 @@
 import { timingSafeEqual } from "node:crypto";
 import { Button } from "@astryxdesign/core/Button";
 import { Hono, type Context } from "hono";
+import { bodyLimit } from "hono/body-limit";
 import { config, isHttps } from "./config.ts";
 import { one, settings } from "./db.ts";
 import { createInvite, loadUser, sha } from "./lib/auth.ts";
@@ -17,26 +18,33 @@ import { Heading, Page } from "./views/layout.tsx";
 import { page } from "./views/render.ts";
 
 export const app = new Hono<Env>();
-const LIMIT = 6_000_000;
+const tooLarge = (c: Context) => c.text("Too large", 413);
+/* Only staff send photos and long articles. The limits count what really arrives, whatever the headers claim. */
+const large = bodyLimit({ maxSize: 6_000_000, onError: tooLarge }), small = bodyLimit({ maxSize: 100_000, onError: tooLarge });
+/** Pages that ask for or show something private. They never carry ads, so they keep the strictest rules even when ads are on. */
+const PRIVATE = /^\/(account|admin|workspace|login|signup|forgot|reset|invite|auth|newsletter|bookmarks|contact|setup|cron)(\/|$)/;
 
 app.use("*", async (c, next) => {
-  if (Number(c.req.header("content-length") ?? 0) > LIMIT) return c.text("Too large", 413);
   // Browsers always say where a form came from. Refuse any that came from another site.
   if (!["GET", "HEAD", "OPTIONS"].includes(c.req.method)) {
     const o = c.req.header("origin"), site = c.req.header("sec-fetch-site");
     if ((o && o !== new URL(config.siteUrl).origin) || (!o && site && site !== "same-origin")) return c.text("This request came from another site.", 403);
   }
   await next();
-  const h = c.res.headers, staff = /^\/(admin|workspace)/.test(c.req.path);
+  const h = c.res.headers, secret = PRIVATE.test(c.req.path);
+  h.set("x-frame-options", "SAMEORIGIN");
+  h.set("cross-origin-opener-policy", "same-origin-allow-popups");
   h.set("x-content-type-options", "nosniff");
   h.set("referrer-policy", "strict-origin-when-cross-origin");
   h.set("permissions-policy", "camera=(), microphone=(), geolocation=()");
   if (isHttps) h.set("strict-transport-security", "max-age=31536000");
   // Ads load scripts from many Google hosts, so public pages relax only the script rules, and only while ads are on.
-  const ads = !staff && (await settings()).ads_enabled === "1";
+  const ads = !secret && (await settings()).ads_enabled === "1";
   h.set("content-security-policy", `${ads ? "" : "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; frame-src 'self' https://www.youtube-nocookie.com; form-action 'self' https://accounts.google.com; "}object-src 'none'; base-uri 'self'; frame-ancestors 'self'`);
   if ((h.get("content-type") ?? "").startsWith("text/html")) h.set("cache-control", "private, no-cache");
 });
+
+app.use("*", (c, next) => (/^\/(workspace|admin)\//.test(c.req.path) ? large : small)(c, next));
 
 app.get("/healthz", (c) => c.text("ok"));
 
