@@ -178,7 +178,7 @@ export const DEFAULTS: Record<string, string> = {
   ads_enabled: "0", ads_publisher: "", ads_slot_home: "", ads_slot_feed: "", ads_slot_article: "", ads_slot_end: "",
   agent_enabled: "0", agent_interval_min: "60", agent_min_outlets: "2", agent_window_hours: "24", agent_keep_hours: "24", agent_drafts_per_run: "3",
   agent_model_facts: "gemini-3.1-flash-lite", agent_model_write: "gemini-3.5-flash", agent_daily_calls: "20", agent_daily_calls_facts: "200",
-  agent_sources: "official_first", agent_words: "900", agent_use_single: "1", agent_brief: EDITOR_BRIEF, photo_release: "1", photo_commons: "1",
+  agent_sources: "official_first", agent_words: "900", agent_min_words: "250", agent_use_single: "1", agent_brief: EDITOR_BRIEF, photo_release: "1", photo_commons: "1",
   similarity_run_words: "9", similarity_overlap_pct: "12",
   autopublish: "0", autopublish_mode: "live", autopublish_paused_until: "0", autopublish_source: "official",
   autopublish_min_outlets: "3", autopublish_daily: "5", autopublish_gap_min: "30", autopublish_delay_min: "15", autopublish_from: "6", autopublish_to: "23",
@@ -242,6 +242,11 @@ export async function migrate() {
     // Auto-publish has new rules, so it starts off and the owner switches it on.
     await setSetting("autopublish", "0");
     await setSetting("official_seeded", "1");
+  }
+  if (!(await one("select 1 from settings where key='thin_retried'"))) {
+    // The first agent left these after seeing only the feeds' short summaries. Now it reads whole pages.
+    await run("update clusters set status='new',note='' where status='thin'");
+    await setSetting("thin_retried", "1");
   }
 }
 

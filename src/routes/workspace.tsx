@@ -4,6 +4,7 @@ import { all, audit, categories, now, one, run, settings, type Row } from "../db
 import type { Env } from "../types.ts";
 import { atLeast, limited, requireRole } from "../lib/auth.ts";
 import { config } from "../config.ts";
+import { agentRunning, redraft } from "../agent/run.ts";
 import { assist, canAssist } from "../agent/assist.ts";
 import { blockers, createArticle, fullArticle, listPublished, publish, removeArticle, runChecks, saveArticle, search, snapshot, unpublish, wouldBlock, type ArticleInput } from "../lib/content.ts";
 import { dayKey, parseList, plain, slugify } from "../lib/text.ts";
@@ -106,7 +107,7 @@ workspace.get("/workspace/edit/:id", async (c) => {
   const extra = JSON.parse(a.checks || "{}");
   const talk = await all("select n.*,u.name from notes n left join users u on u.id=n.user_id where n.article_id=? order by n.id", a.id);
   const state = { id: a.id, version: a.version, status: a.status, body: a.body, live: a.status === "published", cover: a.cover_id };
-  return page(c, <Desk title="Edit article" path="/workspace/articles" user={u} wide actions={<>
+  return page(c, <Desk title="Edit article" path="/workspace/articles" user={u} wide {...notes(c)} actions={<>
       <span id="saved" role="status" className="soft">{STATUS[a.status]}</span>
       <button type="button" className="quiet" id="focus">Focus</button><button type="button" className="quiet" id="history">History</button><button type="button" className="quiet" id="preview">Mobile preview</button>
       {a.status === "published" ? <><a className="button quiet" href={`/news/${a.slug}`} target="_blank">View</a><button type="button" id="update-live">Update live article</button></>
@@ -140,6 +141,7 @@ workspace.get("/workspace/edit/:id", async (c) => {
             {k.releaseOverlapPct >= 30 && <p className="warn">{k.releaseOverlapPct}% of phrases match the government release. This is allowed, but reads like a copy.</p>}
             {extra.single?.length > 0 && <><p><b>{extra.singleUsed ? "Only one outlet reported these, so they may appear only as a media report's claim" : "Left out, only one outlet reported it"}</b></p><ul lang="hi">{extra.single.map((d: string) => <li>{d}</li>)}</ul></>}
             <button type="button" className="quiet" id="recheck">Save and check again</button>
+            {a.origin === "ai" && ["draft", "review"].includes(a.status) && !k.cleared && <form method="post" action={`/workspace/edit/${a.id}/rewrite`}><button className="quiet" disabled={!config.geminiKey}>Write this story again</button><p className="soft">Reads every report again and makes a new draft, in about a minute. This one moves to the archive.</p></form>}
           </details>}
           <details><summary>AI suggestions</summary>
             {config.geminiKey ? <><p className="soft">Reads the text as it is now and suggests. Nothing changes until you press Use. The text goes to Google Gemini, and on its free plan Google may use it, so leave out anything confidential.</p>
@@ -226,6 +228,11 @@ workspace.put("/workspace/api/:id", async (c) => {
   if (v === null) return c.json({ error: "Someone else saved this article after you opened it. Copy your changes, then reload." }, 409);
   if (a.status === "published") await audit(u.id, "article.update_live", `article:${a.id}`);
   return c.json({ version: v, slug: (await one("select slug from articles where id=?", a.id))!.slug });
+});
+workspace.post("/workspace/edit/:id/rewrite", requireRole("editor"), async (c) => {
+  const id = Number(c.req.param("id")), here = `/workspace/edit/${id}`;
+  if (agentRunning()) return go(c, "/admin/agent", "", "Wait until the current run ends.");
+  try { const r = await redraft(id, c.get("user")!.id); return r.id ? c.redirect(`/workspace/edit/${r.id}`, 303) : go(c, here, "", r.reason); } catch (e) { return go(c, here, "", (e as Error).message); }
 });
 workspace.post("/workspace/api/:id/:act", async (c) => {
   const u = c.get("user")!, a = await load(c), b = ((await c.req.json().catch(() => null)) ?? {}) as any, act = c.req.param("act"), editor = atLeast(u, "editor");

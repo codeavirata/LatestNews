@@ -92,7 +92,7 @@ const AGENT_FIELDS: [string, string, number, number, string?][] = [
   ["agent_interval_min", "Minutes between runs", 15, 1440], ["agent_min_outlets", "Outlets needed when there is no government source", 2, 10, "Never below 2, so no draft rests on one outlet."],
   ["agent_drafts_per_run", "Most drafts in one run", 1, 20], ["agent_window_hours", "Use reports from the last hours", 6, 72, "Never longer than reports are kept."], ["agent_keep_hours", "Delete collected reports after hours", 6, 72, "Checked every five minutes. Articles and drafts stay, with the names and links of their sources."],
   ["agent_daily_calls", "Writing calls a day", 1, 5000, "A story uses one, or two when the first version is too short. Set this to the writing model's daily limit in Google AI Studio."],
-  ["agent_daily_calls_facts", "Reading and checking calls a day", 1, 20000, "A story uses about three: reading, fact check and photo choice."], ["agent_words", "Words to aim for in a story", 300, 1800, "A story stays shorter when the sources say less."],
+  ["agent_daily_calls_facts", "Reading and checking calls a day", 1, 20000, "A story uses about three: reading, fact check and photo choice."], ["agent_words", "Words to aim for in a story", 300, 1800, "A story stays shorter when the sources say less."], ["agent_min_words", "Leave a story shorter than this many words", 0, 800, "It then never becomes a draft."],
   ["similarity_run_words", "Block when this many words in a row match a source", 6, 15], ["similarity_overlap_pct", "Block when this % of phrases match one source", 5, 25],
 ];
 admin.get("/admin/agent", async (c) => {

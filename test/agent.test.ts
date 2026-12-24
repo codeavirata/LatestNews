@@ -8,7 +8,7 @@ import { all, DEFAULTS, migrate, now, one, run, setSetting, settings } from "../
 import { act, decideAgain, nextSlot, publishQueued, reasonsToHold, takeDown } from "../src/agent/auto.ts";
 import { extractRelease } from "../src/agent/feeds.ts";
 import { searchCommons } from "../src/agent/photos.ts";
-import { runAgent } from "../src/agent/run.ts";
+import { redraft, runAgent } from "../src/agent/run.ts";
 import { withoutShared } from "../src/lib/text.ts";
 import { mergeStories } from "../src/agent/cluster.ts";
 import { tick } from "../src/scheduler.ts";
@@ -58,7 +58,7 @@ before(async () => {
   await migrate(); await run("delete from feeds");
   for (const k of ["a", "b", "c"]) await run("insert into feeds(outlet,url) values(?,?)", `संस्था ${k}`, `${base}/feed/${k}`);
   await run("insert into feeds(outlet,url) values(?,?)", "बंद", `${base}/closed/feed`);
-  await setSetting("agent_drafts_per_run", "1"); await setSetting("agent_min_outlets", "3"); await setSetting("agent_daily_calls", "500"); await setSetting("agent_daily_calls_facts", "500"); await setSetting("photo_commons", "0");
+  await setSetting("agent_drafts_per_run", "1"); await setSetting("agent_min_outlets", "3"); await setSetting("agent_daily_calls", "500"); await setSetting("agent_daily_calls_facts", "500"); await setSetting("agent_min_words", "10"); await setSetting("photo_commons", "0");
   for (const [k, v] of Object.entries({ autopublish_source: "any", autopublish_delay_min: "0", autopublish_gap_min: "0", autopublish_from: "0", autopublish_to: "0", autopublish_min_words: "10", autopublish_hold_single: "0" })) await setSetting(k, v);
 });
 after(() => { server.close(); server.closeAllConnections(); });
@@ -148,6 +148,13 @@ test("only openly licensed government photos are taken from Wikimedia Commons", 
 test("words an outlet took from a release are not the outlet's own", () => {
   assert.equal(withoutShared("एक दो तीन चार पांच छह सात", ["शून्य दो तीन चार पांच छह"]), "एक zzshared zzshared zzshared zzshared zzshared सात");
 });
+test("a story too thin for a full article is left, and a draft can be written again", async () => {
+  await setSetting("autopublish", "0"); const a = await redo(); assert.equal(a.status, "review");
+  await setSetting("agent_min_words", "400"); assert.match((await redraft(a.id, 1)).reason!, /too few for a full story/); await setSetting("agent_min_words", "100"); assert.match((await redraft(a.id, 1)).reason!, /could write only \d+ words/);
+  assert.equal((await one("select article_id from clusters where article_id=?", a.id))!.article_id, a.id); assert.equal((await one("select status from articles where id=?", a.id))!.status, "review");
+  await setSetting("agent_min_words", "10"); const b = await redraft(a.id, 1); assert.ok(b.id && b.id !== a.id); assert.equal((await one("select status from articles where id=?", a.id))!.status, "archived"); assert.ok((await redraft(a.id, 1)).reason);
+  await run("delete from articles where id=?", a.id); assert.match(seen.find((s) => !s.url.includes("lite")).user, /85/);
+});
 test("one event told in different words ends up under one headline", async () => {
   const add = async (t: string, extra = "") => { const { id } = await run(`insert into clusters(title,created_at,updated_at${extra && ",split"}) values(?,?,?${extra && ",1"})`, t, now(), now()); await run("insert into items(feed_id,outlet,url,title,published_at,fetched_at,cluster_id) values((select min(id) from feeds),?,?,?,?,?,?)", t.slice(0, 4), `https://x/${id}`, t, now(), now(), id); return id; };
   const a = await add("तूफ़ान से तट पर तबाही"), b = await add("चक्रवात ने मचाया कहर"), c = await add("चक्रवात पर अलग ख़बर", "split"), d = await add("बजट सत्र शुरू"); groups = ["तूफ़ान", "चक्रवात"];
@@ -170,6 +177,6 @@ test("collected reports are deleted after a day, articles stay, and old links do
 });
 test("the daily limit stops calls to Gemini", async () => {
   await setSetting("agent_daily_calls", "1"); await setSetting("agent_daily_calls_facts", "1"); await setSetting("autopublish", "0"); const n = seen.length;
-  const c = (await one("select cluster_id from articles where origin='ai' and title like '%पुल%'"))!.cluster_id; await run("delete from articles where cluster_id=?", c); await run("update clusters set status='new',article_id=null where id=?", c);
+  const c = (await one("select cluster_id from articles where origin='ai' and title like '%पुल%' order by (select count(*) from items i where i.cluster_id=articles.cluster_id) desc"))!.cluster_id; await run("delete from articles where cluster_id=?", c); await run("update clusters set status='new',article_id=null where id=?", c);
   await runAgent("test"); assert.equal(seen.length, n); assert.match((await one("select log from agent_runs order by id desc"))!.log, /Daily limit/);
 });

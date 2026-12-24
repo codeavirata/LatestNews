@@ -8,7 +8,7 @@ import { clusterItems, clusterItemsOf, detach, mergeStories } from "./cluster.ts
 import { DEVANAGARI, fetchFeed, readPages, readReleases } from "./feeds.ts";
 import { QuotaError } from "./gemini.ts";
 import { dropUnusedPhotos, findPhoto } from "./photos.ts";
-import { checkStory, findFacts, hindiTitles, scoreStories, writeStory, type Fact } from "./write.ts";
+import { checkStory, draftWords, findFacts, hindiTitles, scoreStories, writeStory, type Fact } from "./write.ts";
 
 /** Stories the agent may write about, by where their facts come from. */
 export const SOURCES = [["official_first", "Government sources first, then stories several outlets share"], ["official_only", "Only stories with a government source"], ["any", "Any story that enough outlets share"]] as const;
@@ -24,6 +24,24 @@ let drafting = 0;
 export async function draftCluster(clusterId: number, userId: number | null = null) {
   drafting++;
   try { return await makeDraft(clusterId, userId); } finally { drafting--; }
+}
+/** Writes an unpublished AI draft again from its reports. The old one moves to the archive. */
+export async function redraft(articleId: number, userId: number): Promise<{ id?: number; reason?: string }> {
+  const a = await one("select id,cluster_id,status,origin from articles where id=?", articleId);
+  if (!a || a.origin !== "ai" || !a.cluster_id || !["draft", "review"].includes(a.status)) return { reason: "Only an unpublished AI draft can be written again." };
+  const texts = await all("select page_status from items where cluster_id=?", a.cluster_id);
+  if (!texts.length || texts.some((i) => i.page_status === CLEARED)) return { reason: "The reports behind this draft have been deleted, so it cannot be written again." };
+  const back = () => run("update clusters set status='drafted',article_id=? where id=?", articleId, a.cluster_id);
+  drafting++;
+  try {
+    await run("update clusters set status='new',article_id=null where id=?", a.cluster_id);
+    const r = await makeDraft(a.cluster_id, userId);
+    if (!r.id) { await back(); return r; }
+    await run("update articles set status='archived',updated_at=?,version=version+1 where id=?", now(), articleId);
+    await run("delete from auto_decisions where article_id=?", articleId);
+    await audit(userId, "agent.redraft", `article:${articleId}`, `article:${r.id}`);
+    return r;
+  } catch (e) { await back(); throw e; } finally { drafting--; }
 }
 async function makeDraft(clusterId: number, userId: number | null): Promise<{ id?: number; reason?: string; note?: string }> {
   const s = await settings();
@@ -53,10 +71,14 @@ async function makeDraft(clusterId: number, userId: number | null): Promise<{ id
   const firm = (f: Fact) => from(f).some((i) => i.official) || new Set(from(f).map((i) => i.outlet)).size >= 2;
   const confirmed = known.filter(firm), single = known.filter((f) => !firm(f)), useSingle = s.agent_use_single === "1" && single.length > 0;
   if (confirmed.length < 3) return leave("Fewer than three facts are confirmed by a government source or by two outlets.");
+  // About 25 words come out of one fact. Fewer facts cannot fill a story, so no writing call is spent on them.
+  const least = Number(s.agent_min_words), usable = confirmed.length + (useSingle ? single.length : 0);
+  if (usable < Math.min(10, Math.floor(least / 25)) && !items.some((i) => i.official && i.body)) return leave(`The reports hold only ${usable} facts, too few for a full story.`);
 
   const cats = await categories();
   const d = await writeStory(s.agent_model_write, cap, s.agent_brief.trim() || EDITOR_BRIEF, cats.map((c) => `${c.slug} (${c.name})`).join(", "), Number(s.agent_words),
     { releases: items.filter((i) => i.official && i.body), confirmed, single: useSingle ? single : [], disagreements: facts.disagreements });
+  if (draftWords(d) < least) return leave(`Gemini could write only ${draftWords(d)} words from these reports.`);
   const body = d.sections.map((x) => (x.heading?.trim() ? `<h2>${escapeHtml(x.heading.trim())}</h2>` : "") + x.paragraphs.map((p) => `<p>${escapeHtml(p.trim())}</p>`).join("")).join("");
   // The story is kept even when the fact check or the photo fails. Auto-publish then holds it.
   let unsupported: string[] = [], unchecked = false;
@@ -83,8 +105,10 @@ async function pickStories(s: Record<string, string>, log: string[]): Promise<Ro
   let scores = new Map<number, number>();
   try { scores = await scoreStories(s.agent_model_facts, Number(s.agent_daily_calls_facts), rows as any); } catch (e) { log.push(`Stories were not ranked: ${(e as Error).message}`); }
   const rank = (r: Row) => (scores.get(r.id) ?? 5) + (r.official && s.agent_sources !== "any" ? 3 : 0) + Math.min(4, r.outlets) / 2;
-  // Routine office matters are left for good runs of nothing else: an editor can still draft them by hand.
-  return rows.filter((r) => (scores.get(r.id) ?? 5) >= 4).sort((a, b) => rank(b) - rank(a)).slice(0, most);
+  // Routine office releases are left: an editor can still draft them by hand. News that several outlets carry always counts.
+  const good = rows.filter((r) => r.outlets >= minOutlets(s) || (scores.get(r.id) ?? 5) >= 4);
+  if (good.length < rows.length) log.push(`${rows.length - good.length} routine releases were left.`);
+  return good.sort((a, b) => rank(b) - rank(a)).slice(0, most);
 }
 
 let running = false;
@@ -139,7 +163,10 @@ async function begin(trigger: string): Promise<{ id: number; step: () => Promise
       catch (e) { log.push(`Stories were grouped by their words only: ${(e as Error).message}`); }
     }
     const picks = await pickStories(s, log);
-    if (!picks.length) log.push("No new story qualifies yet.");
+    if (!picks.length) {
+      const c = (await one("select count(*) n, coalesce(sum(outlets>=?),0) shared, coalesce(sum(status='drafted'),0) drafted, coalesce(sum(status='thin'),0) thin from clusters where updated_at>?", minOutlets(s), now() - windowMs))!;
+      log.push(`No new story qualifies yet. Of ${c.n} stories, ${c.shared} were reported by ${minOutlets(s)} or more outlets, ${c.drafted} already have a draft and ${c.thin} had too little in them.`);
+    }
     for (const p of picks) todo.push(() => draft(p));
   };
   const draft = async (p: Row) => {
