@@ -9,6 +9,7 @@ import { config } from "../config.ts";
 import { all, categories, settings, type Row } from "../db.ts";
 import { breaking, trending } from "../lib/content.ts";
 import { atLeast } from "../lib/auth.ts";
+import { emailReady } from "../lib/email.ts";
 import { agoHi, todayHi } from "../lib/text.ts";
 import { khabarTheme } from "../theme/khabar.js";
 import { Trap } from "./form.tsx";
@@ -63,7 +64,7 @@ export const Page = async (p: PageProps) => {
         <meta name="twitter:card" content="summary_large_image" />
         {p.article && <meta property="article:published_time" content={new Date(p.article.published_at).toISOString()} />}
         {p.article && <meta property="article:modified_time" content={new Date(p.article.updated_at).toISOString()} />}
-        <meta name="theme-color" content="#ffffff" />
+        <meta name="theme-color" content="#b3092f" />
         <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
         <link rel="alternate" type="application/rss+xml" title={s.site_name} href="/rss.xml" />
         <link rel="preload" href="/fonts/anek-devanagari.woff2" as="font" type="font/woff2" crossOrigin="" />
@@ -80,22 +81,25 @@ export const Page = async (p: PageProps) => {
           <a className="skip" href="#main">सीधे ख़बरों पर जाएं</a>
           {p.type === "article" && <div className="progress" aria-hidden="true"></div>}
           <header className="masthead">
+            <div className="strip"><div className="wrap">
+              <p>{todayHi()}</p>
+              <nav aria-label="साइट के बारे में"><a href="/about">हमारे बारे में</a><a href="/editorial-policy">संपादकीय नीति</a><a href="/contact">संपर्क</a></nav>
+            </div></div>
             <div className="bar wrap">
               <Logo name={s.site_name} />
-              <p className="today">{todayHi()}</p>
-              <form className="find" action="/search" role="search"><Icon name="search" /><input type="search" name="q" aria-label="ख़बर खोजें" placeholder="ख़बर खोजें" /></form>
+              <form className="find" action="/search" role="search"><input type="search" name="q" aria-label="ख़बर खोजें" placeholder="ख़बर खोजें" /><button aria-label="खोजें"><Icon name="search" /></button></form>
               <a className="tool only-small" href="/search" aria-label="खोजें"><Icon name="search" /></a>
               <button type="button" className="tool" id="theme" aria-label="हल्का या गहरा रंग चुनें"><Icon name="contrast" /></button>
               <a className="tool only-wide" href="/bookmarks" aria-label="सहेजी ख़बरें"><Icon name="save" /></a>
               {atLeast(p.user, "writer") && <span className="only-wide"><Button label="Workspace" href="/workspace" variant="secondary" /></span>}
-              <span className="only-wide">{p.user ? <Avatar name={p.user.name} href="/account" alt="मेरा खाता" tooltip={false} size={40} /> : <Button label="लॉग इन" href="/login" variant="primary" />}</span>
+              <span className="only-wide">{p.user ? <Avatar name={p.user.name} href="/account" alt="मेरा खाता" tooltip={false} size={40} /> : <Button label="लॉग इन" href="/login" variant="secondary" />}</span>
             </div>
-            <nav className="sections" aria-label="विषय">
+            <nav className="sections" aria-label="विषय"><div className="wrap">
               <a href="/" aria-current={here("/")}>होम</a>
               <a href="/latest" aria-current={here("/latest")}>ताज़ा</a>
               {cats.map((c) => <a key={c.slug} href={`/${c.slug}`} aria-current={p.section === c.slug ? "page" : undefined}>{c.name}</a>)}
               <a href="/trending" aria-current={here("/trending")}>ट्रेंडिंग</a>
-            </nav>
+            </div></nav>
           </header>
           {flash && <section className="flash" aria-label="ब्रेकिंग न्यूज़"><div className="wrap"><b>ब्रेकिंग</b>{flash.href ? <a href={flash.href}>{flash.text}</a> : <p>{flash.text}</p>}</div></section>}
           <div className={p.rail === false ? "wrap" : "wrap with-rail"}>
@@ -107,7 +111,7 @@ export const Page = async (p: PageProps) => {
               </aside>
             )}
           </div>
-          <Foot s={s} cats={cats} />
+          <Foot s={s} cats={cats} staff={atLeast(p.user, "writer")} />
           <nav className="tabbar" aria-label="मुख्य मेन्यू">{tabs.map(([href, label, icon]) => <a key={href} href={href} aria-current={here(href)}><Icon name={icon} /><span>{label}</span></a>)}</nav>
         </Theme>
       </body>
@@ -123,25 +127,28 @@ export const NewsletterForm = () => (
   </form>
 );
 
-const Foot = ({ s, cats }: { s: Record<string, string>; cats: Row[] }) => (
+const Foot = ({ s, cats, staff }: { s: Record<string, string>; cats: Row[]; staff: boolean }) => (
   <footer className="foot">
-    <div className="wrap">
-      <div className="foot-brand"><Logo name={s.site_name} /><p>{s.tagline}</p></div>
+    <div className={emailReady() ? "wrap" : "wrap no-mail"}>
+      <div className="foot-brand"><Logo name={s.site_name} /><p>{s.site_description}</p></div>
       <nav aria-label="सभी विषय"><h2>विषय</h2><ul>{cats.map((c) => <li key={c.slug}><a href={`/${c.slug}`}>{c.name}</a></li>)}<li><a href="/series">सीरीज़</a></li></ul></nav>
-      <nav aria-label="साइट की जानकारी"><h2>जानकारी</h2><ul><li><a href="/about">हमारे बारे में</a></li><li><a href="/contact">संपर्क</a></li><li><a href="/editorial-policy">संपादकीय नीति</a></li><li><a href="/corrections">भूल सुधार</a></li><li><a href="/privacy">निजता नीति</a></li><li><a href="/terms">शर्तें</a></li><li><a href="/rss.xml">RSS</a></li></ul></nav>
-      <section><h2>न्यूज़लेटर</h2><p>सुबह की बड़ी ख़बरें एक ईमेल में।</p><NewsletterForm /></section>
+      <nav aria-label="साइट की जानकारी"><h2>जानकारी</h2><ul><li><a href="/about">हमारे बारे में</a></li><li><a href="/contact">संपर्क</a></li><li><a href="/editorial-policy">संपादकीय नीति</a></li><li><a href="/corrections">भूल सुधार</a></li><li><a href="/photos">तस्वीरों का श्रेय</a></li>{staff && <li><a href="/workspace">Workspace</a></li>}</ul></nav>
+      {emailReady() && <section><h2>न्यूज़लेटर</h2><p>सुबह की बड़ी ख़बरें एक ईमेल में।</p><NewsletterForm /></section>}
     </div>
+    <div className="wrap legal"><p>© {new Date().getFullYear()} {s.publisher_name || s.site_name}</p><nav aria-label="नियम"><a href="/privacy">निजता नीति</a><a href="/terms">शर्तें</a><a href="/rss.xml">RSS</a></nav></div>
   </footer>
 );
 
-/** A titled group of stories. The title hangs from a line, the way Hindi letters do. */
+/** A titled group of stories. */
 export const Unit = ({ title, href, children, className = "" }: { title: ReactNode; href?: string; children: ReactNode; className?: string }) => (
   <section className={`unit ${className}`}><Heading href={href}>{title}</Heading>{children}</section>
 );
 
-export const Cover = ({ a, eager }: { a: Row; eager?: boolean }) => (
-  <div className="cover"><img src={`/media/${a.cover_id}`} alt={a.cover_alt} width={a.cover_w} height={a.cover_h} loading={eager ? "eager" : "lazy"} fetchPriority={eager ? "high" : undefined} /></div>
-);
+/** The story's own photo or, without one, the section photo that `dress` chose. */
+export const Cover = ({ a, eager }: { a: Row; eager?: boolean }) => {
+  const load = { loading: eager ? "eager" : "lazy", fetchPriority: eager ? "high" : undefined } as const;
+  return <div className="cover">{a.cover_id ? <img src={`/media/${a.cover_id}`} alt={a.cover_alt} width={a.cover_w} height={a.cover_h} {...load} /> : <img src={`/stock/${a.stock.file}`} alt={a.stock.alt} width="1024" height="576" {...load} />}</div>;
+};
 export const Time = ({ t }: { t: number }) => <time dateTime={new Date(t).toISOString()}>{agoHi(t)}</time>;
 export const SaveButton = ({ id, on }: { id: number; on?: boolean }) => <button type="button" className="act" data-save={id} aria-pressed={on ? "true" : "false"}><Icon name="save" /><span>{on ? "सहेजी गई" : "सहेजें"}</span></button>;
 export const ShareButton = ({ a }: { a: Row }) => <button type="button" className="act" data-share={`${config.siteUrl}/news/${a.slug}`} data-title={a.title}><Icon name="share" /><span>शेयर करें</span></button>;
@@ -149,8 +156,8 @@ export const ShareButton = ({ a }: { a: Row }) => <button type="button" classNam
 type CardProps = { a: Row; size?: "lead" | "top" | "row" | "text"; level?: 2 | 3; cat?: boolean };
 /** `lead` opens a page, `top` opens a group, `row` is a story in a listing, `text` is a headline in a list. */
 export const Card = ({ a, size = "row", level = size === "text" || size === "top" ? 3 : 2, cat = true }: CardProps) => (
-  <article className={`card ${size}${a.cover_id ? "" : " plain"}`}>
-    {a.cover_id && size !== "text" ? <a className="pic" href={`/news/${a.slug}`} tabIndex={-1} aria-hidden="true"><Cover a={a} eager={size === "lead"} /></a> : null}
+  <article className={`card ${size}${a.cover_id || a.stock ? "" : " plain"}`}>
+    {(a.cover_id || a.stock) && size !== "text" ? <a className="pic" href={`/news/${a.slug}`} tabIndex={-1} aria-hidden="true"><Cover a={a} eager={size === "lead"} /></a> : null}
     <div className="words">
       <H level={level} textWrap="pretty"><a href={`/news/${a.slug}`}>{a.title}</a></H>
       {a.dek && size !== "text" && <p className="dek">{a.dek}</p>}
@@ -161,7 +168,7 @@ export const Card = ({ a, size = "row", level = size === "text" || size === "top
 export const Ranked = ({ items }: { items: Row[] }) => <ol className="ranked">{items.map((a) => <li key={a.id}><Card a={a} size="text" /></li>)}</ol>;
 
 export const Heading = ({ children, href, h1, more = "सभी देखें" }: { children: ReactNode; href?: string; h1?: boolean; more?: string }) => (
-  <div className={h1 ? "head head-1" : "head"}><H level={h1 ? 1 : 2}>{href ? <a href={href}>{children}</a> : children}</H>{href && <a className="more" href={href} tabIndex={-1} aria-hidden="true">{more}</a>}</div>
+  <div className={h1 ? "head head-1" : "head"}><H level={h1 ? 1 : 2}>{href ? <a href={href}>{children}</a> : children}</H>{href && <a className="more" href={href} aria-label={typeof children === "string" ? `${children}: ${more}` : undefined}>{more}</a>}</div>
 );
 
 export const Ad = async ({ slot, user }: { slot: "home" | "feed" | "article" | "end"; user: Row | null }) => {

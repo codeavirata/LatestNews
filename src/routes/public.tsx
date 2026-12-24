@@ -12,11 +12,12 @@ import { config } from "../config.ts";
 import type { Env } from "../types.ts";
 import { countPublished, fullArticle, listPublished, pinned, search, trending } from "../lib/content.ts";
 import { clientIp, limited, token, validEmail } from "../lib/auth.ts";
-import { mailLayout, sendMail } from "../lib/email.ts";
+import { emailReady, mailLayout, sendMail } from "../lib/email.ts";
+import { dress, STOCK } from "../lib/stock.ts";
 import { clip, dateTimeHi, dayKey, parseList, plain, readMinutes, words } from "../lib/text.ts";
 import { Area, Field, Pick, Submit, Trap } from "../views/form.tsx";
 import { Icon } from "../views/icons.tsx";
-import { Ad, Card, Cover, Heading, Page, Pager, Ranked, Raw, SaveButton, ShareButton, Time, Unit } from "../views/layout.tsx";
+import { Ad, Card, Cover, Heading, NewsletterForm, Page, Pager, Ranked, Raw, SaveButton, ShareButton, Time, Unit } from "../views/layout.tsx";
 import { page } from "../views/render.ts";
 import { breadcrumbs, itemList, newsArticle, organization, person, website } from "../views/schema.ts";
 
@@ -39,26 +40,44 @@ pub.get("/", async (c) => {
     const items = (await listPublished("a.category=?", [cat.slug], 7)).filter((a) => !used.has(a.id)).slice(0, 4);
     if (items.length) blocks.push({ cat, items });
   }
+  // The large stories of the whole page are dressed together, so no section photo repeats.
+  const big = new Map((await dress([...(lead ? [lead, ...next] : []), ...blocks.map((b) => b.items[0])])).map((a) => [a.id, a]));
   const hot = recent.length > 5 ? await trending(5) : [];
-  const name = (await settings()).site_name;
+  const s = await settings(), name = s.site_name;
   return page(c, <Page title={name} path="/" user={user} rail={false} ads={!!lead} jsonLd={[await website(), await organization(), itemList(recent)]}>
       <h1 className="hide">{name}</h1>
       {recent.some((a) => a.is_sample) && <p className="sample">साइट अभी तैयार हो रही है। यहां नमूना लेख दिख रहे हैं।</p>}
       {lead ? <>
-        <div className={latest.length ? "front" : "front alone"}>
-          <div className="front-main">
-            <Card a={lead} size="lead" />
-            {next.length > 0 && <div className="pair">{next.map((a) => <Card key={a.id} a={a} size="top" level={2} />)}</div>}
-          </div>
+        <div className={`front${next.length ? "" : " no-next"}${latest.length ? "" : " no-latest"}`}>
+          <Card a={big.get(lead.id)!} size="lead" />
+          {next.length > 0 && <div className="next">{next.map((a) => <Card key={a.id} a={big.get(a.id)!} size="top" level={2} />)}</div>}
           {latest.length > 0 && <Unit title="ताज़ा ख़बरें" href="/latest">{latest.map((a) => <Card key={a.id} a={a} size="text" />)}</Unit>}
         </div>
         <Ad slot="home" user={user} />
         {hot.length > 4 && <Unit title="सबसे ज़्यादा पढ़ी गईं" href="/trending" className="most"><Ranked items={hot} /></Unit>}
-        {blocks.length > 0 && <div className="blocks">{blocks.map(({ cat, items }) => <Unit key={cat.slug} title={cat.name} href={`/${cat.slug}`}>{items.map((a, i) => <Card key={a.id} a={a} size={i ? "text" : "top"} cat={false} />)}</Unit>)}</div>}
-      </> : <EmptyState headingLevel={2} title="पहली ख़बर जल्द यहां दिखेगी" description="तब तक न्यूज़लेटर से जुड़ें। छपते ही आपको पता चल जाएगा।" />}
+        {blocks.length > 0 && <div className="blocks">{blocks.map(({ cat, items }) => <Unit key={cat.slug} title={cat.name} href={`/${cat.slug}`}>{items.map((a, i) => <Card key={a.id} a={i ? a : big.get(a.id)!} size={i ? "text" : "top"} cat={false} />)}</Unit>)}</div>}
+      </> : <Opening cats={cats} s={s} />}
     </Page>,
   );
 });
+
+/** The home page before the first story: what the site will cover, instead of a blank page. */
+const Opening = ({ cats, s }: { cats: Row[]; s: Record<string, string> }) => <>
+  <section className="opening">
+    <div><H level={2}>{s.tagline}</H><p>{s.site_name} पर ख़बरें जल्द शुरू हो रही हैं। हर ख़बर में ज़रूरी तथ्य पहले, आसान हिंदी में।</p><p><a href="/editorial-policy">हम ख़बरें कैसे तैयार करते हैं</a></p></div>
+    {emailReady() && <div className="opening-mail"><H level={3}>पहली ख़बर ईमेल पर पाएं</H><NewsletterForm /></div>}
+  </section>
+  <Unit title="यहां क्या पढ़ेंगे"><Topics cats={cats} /></Unit>
+</>;
+const Topics = ({ cats }: { cats: Row[] }) => (
+  <ul className="topics">{cats.map((c) => <li key={c.slug}><a href={`/${c.slug}`}>{STOCK[c.slug]?.[0] && <span className="cover"><img src={`/stock/${STOCK[c.slug][0].file}`} alt="" width="1024" height="576" loading="lazy" /></span>}<b>{c.name}</b><span>{c.blurb}</span></a></li>)}</ul>
+);
+/** For a list with nothing in it yet: says so, then offers the newest stories or the other sections. */
+const Nothing = async ({ title, text, except }: { title: string; text?: string; except?: string }) => {
+  const other = await dress(await listPublished("1=1", [], 6)), cats = (await categories()).filter((x) => x.slug !== except);
+  return <><div className="nothing"><H level={2}>{title}</H>{text && <p>{text}</p>}</div>
+    {other.length ? <Unit title="अभी पढ़ें" href="/latest"><div className="list">{other.map((a) => <Card key={a.id} a={a} />)}</div></Unit> : <Unit title={except ? "बाक़ी विषय" : "सभी विषय"}><Topics cats={cats} /></Unit>}</>;
+};
 
 const List = ({ items, cat, user, first }: { items: Row[]; cat?: boolean; user: Row | null; first?: boolean }) => (
   <div className="list">{items.map((a, i) => <Fragment key={a.id}><Card a={a} cat={cat} size={first && i === 0 ? "lead" : "row"} />{i === 5 && items.length > 8 && <Ad slot="feed" user={user} />}</Fragment>)}</div>
@@ -70,11 +89,12 @@ async function listing(c: any, o: { base: string; title: string; intro?: string;
   if (at > 1 && !items.length) return c.notFound();
   const more = items.length > PER;
   const shown = items.slice(0, PER);
+  if (at === 1 && shown.length) shown[0] = (await dress([shown[0]]))[0];
   return page(c, <Page title={at > 1 ? `${o.title}, पन्ना ${at}` : o.title} description={o.intro} path={paged(o.base, at)} user={c.get("user")} section={o.section} ads={shown.length > 3} noindex={!shown.length}
       prev={at > 1 ? paged(o.base, at - 1) : undefined} next={more ? paged(o.base, at + 1) : undefined}
       jsonLd={[breadcrumbs([[o.title, o.base]]), itemList(shown), ...(o.jsonLd ?? [])]}>
       <header className="intro"><Heading h1>{o.title}</Heading>{o.intro && <p className="lede">{o.intro}</p>}{o.extra}</header>
-      {shown.length ? <List items={shown} cat={o.cat} user={c.get("user")} first={at === 1 && shown.length > 3} /> : <EmptyState headingLevel={2} title="यहां अभी कोई ख़बर नहीं है" actions={<Button label="ताज़ा ख़बरें देखें" href="/latest" />} />}
+      {shown.length ? <List items={shown} cat={o.cat} user={c.get("user")} first={at === 1 && shown.length > 3} /> : <Nothing title={o.section ? `${o.title} की पहली ख़बर जल्द यहां होगी` : "यहां अभी कोई ख़बर नहीं है"} except={o.section} />}
       <Pager base={o.base} page={at} more={more} />
     </Page>,
   );
@@ -85,7 +105,7 @@ pub.get("/trending", async (c) => {
   const items = await trending(20);
   return page(c, <Page title="ट्रेंडिंग ख़बरें" description="पिछले तीन दिनों में सबसे ज़्यादा पढ़ी गई ख़बरें।" path="/trending" user={c.get("user")} rail={false} ads={items.length > 3} jsonLd={[breadcrumbs([["ट्रेंडिंग", "/trending"]]), itemList(items)]}>
       <header className="intro"><Heading h1>ट्रेंडिंग</Heading><p className="lede">पिछले तीन दिनों में सबसे ज़्यादा पढ़ी गई ख़बरें।</p></header>
-      <ol className="list ranked big">{items.map((a) => <li key={a.id}><Card a={a} /></li>)}</ol>
+      {items.length ? <ol className="list ranked big">{items.map((a) => <li key={a.id}><Card a={a} /></li>)}</ol> : <Nothing title="अभी कोई ख़बर ट्रेंड नहीं कर रही" />}
     </Page>,
   );
 });
@@ -142,6 +162,7 @@ export async function articlePage(c: Context<Env>, a: Row, preview = false) {
   const latest = await listPublished(`a.id not in (${shown.map(() => "?").join(",")})`, shown, 6);
   const outlets = s.show_sources === "1" && a.cluster_id ? await all("select outlet, min(url) url from items where cluster_id=? group by outlet", a.cluster_id) : [];
   const url = `${config.siteUrl}/news/${a.slug}`;
+  const drawn = (await dress([a]))[0], also = await dress(related);
   const updated = a.updated_at - a.published_at > 5 * 60e3;
   // The ad sits after the fourth paragraph of longer articles only, never inside a list or quote.
   const open = (at: number) => { const t = a.body.slice(0, at), n = (r: RegExp) => (t.match(r) ?? []).length; return n(/<(ul|ol|blockquote|table)\b/g) > n(/<\/(ul|ol|blockquote|table)>/g); };
@@ -169,7 +190,8 @@ export async function articlePage(c: Context<Env>, a: Row, preview = false) {
             <button type="button" className="act" data-copy={url}><Icon name="link" /><span>लिंक कॉपी करें</span></button>
           </div>
         </header>
-        {a.cover_id ? <figure><Cover a={a} eager />{(a.cover_credit || a.cover_alt) && <figcaption>{a.cover_alt}{a.cover_credit && ` (${a.cover_credit})`}</figcaption>}</figure> : null}
+        {a.cover_id ? <figure><Cover a={a} eager />{(a.cover_credit || a.cover_alt) && <figcaption>{a.cover_alt}{a.cover_credit && ` (${a.cover_credit})`}</figcaption>}</figure>
+          : drawn.stock ? <figure><Cover a={drawn} eager /><figcaption>प्रतीकात्मक तस्वीर। {drawn.stock.author}, <a href={drawn.stock.license_url} rel="license noopener">{drawn.stock.license}</a></figcaption></figure> : null}
         <div className="read">
           {a.is_sample ? <Banner status="info" title="यह साइट दिखाने के लिए रखा गया नमूना लेख है।" /> : null}
           {s.show_ai_label === "1" && a.origin === "ai" && <Banner status="info" title="यह ख़बर AI की मदद से तैयार की गई है।" description={<a href="/editorial-policy">हम AI का इस्तेमाल कैसे करते हैं</a>} />}
@@ -185,7 +207,7 @@ export async function articlePage(c: Context<Env>, a: Row, preview = false) {
         </div>
       </article>
       {ads && <Ad slot="end" user={user} />}
-      {related.length > 0 && <Unit title="यह भी पढ़ें"><div className="pair">{related.map((x) => <Card key={x.id} a={x} size="top" />)}</div></Unit>}
+      {related.length > 0 && <Unit title="यह भी पढ़ें"><div className="pair">{also.map((x) => <Card key={x.id} a={x} size="top" />)}</div></Unit>}
     </Page>,
   );
 }
@@ -337,6 +359,14 @@ const INFO: Record<string, { title: string; body: (s: Record<string, string>) =>
 };
 for (const [path, info] of Object.entries(INFO)) pub.get(`/${path}`, async (c) => page(c, <Page title={info.title} path={`/${path}`} user={c.get("user")}><div className="sheet"><Heading h1>{info.title}</Heading><div className="prose">{info.body(await settings())}</div></div></Page>));
 
+pub.get("/photos", async (c) => {
+  const cats = await categories();
+  return page(c, <Page title="तस्वीरों का श्रेय" description="प्रतीकात्मक तस्वीरें किसने खींचीं और किस लाइसेंस पर छपी हैं।" path="/photos" user={c.get("user")} noindex>
+      <div className="sheet"><Heading h1>तस्वीरों का श्रेय</Heading><div className="prose"><p>जिस ख़बर की अपनी तस्वीर नहीं होती, उसमें विषय की प्रतीकात्मक तस्वीर लगती है। ये तस्वीरें इन फ़ोटोग्राफ़रों की हैं। छापते समय किनारे काटे गए हैं।</p>
+        <ul className="credits">{cats.flatMap((k) => (STOCK[k.slug] ?? []).map((x) => <li key={x.file}><img src={`/stock/${x.file}`} alt={x.alt} width="1024" height="576" loading="lazy" /><span>{x.alt}<br /><a href={x.source} rel="noopener">{x.author}</a>, <a href={x.license_url} rel="license noopener">{x.license}</a></span></li>))}</ul></div></div>
+    </Page>,
+  );
+});
 pub.get("/media/:id", async (c) => {
   const m = await one("select mime,bytes from media where id=?", Number(c.req.param("id")) || 0);
   if (!m) return c.notFound();
