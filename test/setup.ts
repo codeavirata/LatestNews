@@ -5,4 +5,7 @@ process.env.DATABASE_URL = `file:${join(mkdtempSync(join(tmpdir(), "news-")), "t
 process.env.SITE_URL = "http://localhost:3000";
 process.env.GEMINI_API_KEY = "test";
 process.env.ALLOW_PRIVATE_FETCH = "1";
+process.env.ADMIN_EMAIL = "the.owner@gmail.com";
+process.env.GOOGLE_CLIENT_ID = "test-client";
+process.env.GOOGLE_CLIENT_SECRET = "test-secret";
 process.env.CRON_SECRET = "s3cret";

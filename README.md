@@ -33,7 +33,7 @@ The first start prints a link in the terminal for creating the admin account. `n
 1. In the Cloudflare dashboard open Workers & Pages, Create, Import a repository, and pick this one. Name it `latestnews`. Leave the build command empty and use `npx wrangler deploy` as the deploy command. Every push to the chosen branch then deploys.
 2. The first deploy adds the address `latestnews.naivebit.com`. It changes no other record.
 3. In the Worker's Settings, Variables and Secrets, add the settings from the table below as secrets, except `SITE_URL` and `TRUST_PROXY`, plus `CRON_SECRET`: any long random text.
-4. Get the first admin's link, which works once: `curl -X POST -H "Authorization: Bearer <CRON_SECRET>" https://latestnews.naivebit.com/setup/admin`
+4. Get the first admin's link, which works once: `curl -X POST -H "Authorization: Bearer <CRON_SECRET>" https://latestnews.naivebit.com/setup/admin`. With Google sign-in set up, the owner can skip this and sign in with Google.
 
 `npm run cf:dev` runs the same setup on your computer. The Durable Object can be [restored to any point in the last 30 days](https://developers.cloudflare.com/durable-objects/api/sqlite-storage-api/), and Admin > Backup downloads a copy.
 
@@ -48,10 +48,10 @@ Point `latestnews.naivebit.com` at the host with a DNS record, and set these on 
 | Setting | For |
 | --- | --- |
 | `SITE_URL` | `https://latestnews.naivebit.com` |
-| `ADMIN_EMAIL` | The first admin's address |
+| `ADMIN_EMAIL` | The owner's address. It gets the first admin link, and becomes an admin by signing in with Google. |
 | `GEMINI_API_KEY` | Drafting. A free key comes from [Google AI Studio](https://aistudio.google.com/apikey). |
 | `SMTP_URL`, `MAIL_FROM` | Sign-in codes, invites and the newsletter. Readers cannot finish signing up without it. |
-| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Google sign-in, with redirect address `{SITE_URL}/auth/google/callback` |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Google sign-in. Create a web client in [Google Cloud](https://console.cloud.google.com/auth/clients) with the redirect address `{SITE_URL}/auth/google/callback`. The button appears once both are set. |
 | `TRUST_PROXY` | `1` when the host's proxy sets `X-Forwarded-For` |
 
 ## Before launch
