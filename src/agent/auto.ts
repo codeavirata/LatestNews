@@ -17,7 +17,7 @@ export const paused = (s: Settings) => Number(s.autopublish_paused_until) > now(
 
 /** Every reason this draft must wait for an editor. Empty means it may go out. */
 export async function reasonsToHold(id: number, s: Settings): Promise<string[]> {
-  const c = await runChecks(id), a = (await one("select a.title,a.dek,a.body,a.category,a.cover_id,k.name cat from articles a join categories k on k.slug=a.category where a.id=?", id))!;
+  const c = await runChecks(id), a = (await one("select a.title,a.dek,a.key_points,a.body,a.category,a.cover_id,k.name cat from articles a join categories k on k.slug=a.category where a.id=?", id))!;
   const flags = c.flags ?? [], held = [...ALWAYS_HELD, ...parseList(s.autopublish_hold)].filter((f) => flags.includes(f));
   const text = fold(`${a.title} ${a.dek} ${plain(a.body)}`), blocked = s.autopublish_block_words.split(/[\n,]/).map((w) => w.trim()).filter((w) => w && text.includes(fold(w)));
   const why: string[] = [];
@@ -33,6 +33,8 @@ export async function reasonsToHold(id: number, s: Settings): Promise<string[]> 
   if (c.unsupported?.length) why.push(`The fact check found ${c.unsupported.length} ${c.unsupported.length === 1 ? "problem" : "problems"}`);
   if (c.unchecked) why.push("The fact check did not run");
   if (s.autopublish_hold_single === "1" && c.singleUsed) why.push("Uses details that only one outlet reported");
+  const missing = [!a.title.trim() && "headline", !a.dek.trim() && "subheadline", !parseList(a.key_points).length && "key numbers"].filter(Boolean);
+  if (missing.length) why.push(`Missing: ${missing.join(", ")}`);
   if ((c.words ?? 0) < Number(s.autopublish_min_words)) why.push(`Too short: ${c.words ?? 0} words`);
   if (s.autopublish_photo === "1" && !a.cover_id) why.push("No photo of its own");
   return why;

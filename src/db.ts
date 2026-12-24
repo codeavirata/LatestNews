@@ -1,5 +1,5 @@
 import { createTables, execute } from "#platform";
-import { EDITOR_BRIEF } from "./agent/brief.ts";
+import { EDITOR_BRIEF, withAdded } from "./agent/brief.ts";
 import { PIB_FEEDS } from "./agent/pib.ts";
 import type { Value } from "./types.ts";
 
@@ -259,12 +259,18 @@ export async function migrate() {
     await run("update articles set photo_after=0 where cover_id is null and photo_after<9e15");
     await setSetting("photo_round", "3");
   }
-  if ((await one("select value from settings where key='owner_brief'"))?.value !== "2") {
+  const briefRound = (await one("select value from settings where key='owner_brief'"))?.value;
+  if (briefRound === "2") {
+    // The owner added three rules. Whatever else the brief says stays as it is.
+    const old = (await one("select value from settings where key='agent_brief'"))?.value;
+    if (old) await setSetting("agent_brief", withAdded(old));
+    await setSetting("owner_brief", "3");
+  } else if (briefRound !== "3") {
     // The owner wrote a second prompt, with a shorter length. The brief that was in use is kept in case it is wanted back.
     const old = (await one("select value from settings where key='agent_brief'"))?.value;
     if (old && old !== EDITOR_BRIEF) await setSetting("agent_brief_before", old);
     await setSetting("agent_brief", EDITOR_BRIEF); await setSetting("agent_words", DEFAULTS.agent_words);
-    await setSetting("owner_brief", "2");
+    await setSetting("owner_brief", "3");
   }
 }
 

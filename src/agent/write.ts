@@ -93,6 +93,29 @@ const DRAFT_SCHEMA = object({ headline: str, headline_angle: str, dek: str, slug
 
 export const draftWords = (d: Draft) => words(d.sections.flatMap((s) => s.paragraphs).join(" ")).length;
 
+/** Indian names that turn up in English letters in the middle of Hindi sentences. English terms and brands may stay, so only names count. */
+const LATIN_NAMES = /\b(Shah|Modi|Gandhi|Singh|Kumar|Kumari|Khan|Sharma|Verma|Yadav|Gupta|Patel|Reddy|Rao|Nair|Iyer|Menon|Das|Roy|Ghosh|Banerjee|Mukherjee|Chatterjee|Bose|Mishra|Pandey|Tiwari|Dubey|Shukla|Tripathi|Trivedi|Joshi|Desai|Mehta|Jain|Agarwal|Aggarwal|Chauhan|Rathore|Rajput|Thakur|Chaudhary|Choudhary|Naidu|Pawar|Shinde|Fadnavis|Thackeray|Kejriwal|Adityanath|Nadda|Sitharaman|Jaishankar|Gadkari|Vaishnaw|Kharge|Stalin|Narendra|Amit|Rahul|Priyanka|Rajnath|Nirmala|Yogi|Mamata|Nitish|Akhilesh|Mayawati|Murmu|Droupadi|Delhi|Mumbai|Kolkata|Chennai|Lucknow|Patna|Jaipur|Bhopal|Bihar|Gujarat|Rajasthan|Punjab|Haryana|Maharashtra|Pradesh|Bengal|Kerala|Odisha|Assam|Jharkhand|Uttarakhand|Kashmir|Pokhran)\b/g;
+const OLD_WORDS = /(?<![\p{L}\p{M}])(भ्राता|भ्राताओं|नारियों|नारियां|नारियाँ)(?![\p{L}\p{M}])/gu;
+const KEY_POINTS = 3;
+/** What can be seen to be wrong with a draft without reading it, in words the writer gets back. */
+export function faults(d: Draft, reachable = 0): string[] {
+  const out: string[] = [], made = draftWords(d), all = [d.headline, d.dek, ...d.key_points, ...d.sections.flatMap((s) => [s.heading ?? "", ...s.paragraphs])].join("\n"), found = (re: RegExp) => [...new Set(all.match(re) ?? [])].join(", ");
+  if (made < reachable * 0.77) out.push(`It had only ${made} words and left out much of the material. Bring in the facts you left out.`);
+  if (!d.headline?.trim()) out.push("The headline is missing.");
+  if (!d.dek?.trim()) out.push("The subheadline (dek) is missing.");
+  if (d.key_points.filter((k) => k.trim()).length < KEY_POINTS) out.push(`The key numbers and dates (key_points) are missing or fewer than ${KEY_POINTS}.`);
+  if (found(LATIN_NAMES)) out.push(`Indian names stand in English letters: ${found(LATIN_NAMES)}. Write them in Devanagari.`);
+  if (found(OLD_WORDS)) out.push(`Old-fashioned words: ${found(OLD_WORDS)}. Use everyday ones, such as भाई and महिलाओं, except inside an official name or a direct quote.`);
+  return out;
+}
+/** Fills a missing part from the other version, whose facts are the same. */
+function complete(d: Draft, other?: Draft): Draft {
+  d.headline = d.headline?.trim() || other?.headline?.trim() || d.headline_angle?.trim() || ""; d.dek = d.dek?.trim() || other?.dek?.trim() || "";
+  d.key_points = d.key_points.filter((k) => k.trim());
+  if (!d.key_points.length && other) d.key_points = other.key_points.filter((k) => k.trim());
+  return d;
+}
+
 export interface Material { releases: Row[]; confirmed: Fact[]; single: Fact[]; disagreements: string[]; avoid: string[] }
 export async function writeStory(model: string, cap: number, brief: string, cats: string, target: number, m: Material): Promise<Draft> {
   // Government text may be reused, so the writer reads it whole. News outlets' text is theirs: the writer gets only the facts found in it.
@@ -105,12 +128,13 @@ export async function writeStory(model: string, cap: number, brief: string, cats
     + `\n\nToday in India: ${new Date().toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "full" })}`;
   const system = `${brief}\n\n${RULES(cats, target)}`;
   const first = await callJson<Draft>(model, system, material, DRAFT_SCHEMA, cap, "high");
-  const made = draftWords(first), reachable = Math.min(target, words(material).length);
-  if (made >= reachable * 0.77) return first;
+  const reachable = Math.min(target, words(material).length), wrong = faults(first, reachable);
+  if (!wrong.length) return first;
   try {
-    const again = await callJson<Draft>(model, system, `${material}\n\nYour first version had only ${made} words and left out much of the material:\n${first.sections.map((s) => `${s.heading}\n${s.paragraphs.join("\n")}`).join("\n\n")}\n\nWrite the full story now. Bring in the facts you left out.`, DRAFT_SCHEMA, cap, "high");
-    return draftWords(again) > made ? again : first;
-  } catch (e) { if (e instanceof QuotaError) return first; throw e; }
+    const again = await callJson<Draft>(model, system, `${material}\n\nYour first version had faults:\n${wrong.map((w) => `- ${w}`).join("\n")}\n\n<first_version>\n${[first.headline, first.dek, ...first.key_points, ...first.sections.map((s) => `${s.heading}\n${s.paragraphs.join("\n")}`)].join("\n\n")}\n</first_version>\n\nWrite the full story now, with every field, and put these faults right.`, DRAFT_SCHEMA, cap, "high");
+    const left = faults(again, reachable).length, better = left < wrong.length || (left === wrong.length && draftWords(again) > draftWords(first));
+    return better ? complete(again, first) : complete(first, again);
+  } catch (e) { if (e instanceof QuotaError) return complete(first); throw e; }
 }
 
 /* ---------- checking ---------- */
