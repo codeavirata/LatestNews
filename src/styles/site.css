@@ -12,9 +12,11 @@ main { min-width: 0; min-height: 60vh; }
 /* Masthead */
 .masthead { position: sticky; top: -84px; z-index: 20; background: var(--color-background-body); }
 .bar { display: flex; align-items: center; gap: 10px; height: 84px; }
-.logo { position: relative; flex: none; padding-top: .1em; font: 800 2.6rem/1 var(--font-family-heading); letter-spacing: -.012em; text-decoration: none; white-space: nowrap; }
-.logo::before { content: ""; position: absolute; inset: .08em 0 auto; height: .095em; background: var(--color-accent); }
-.today { margin: 8px auto 0 18px; color: var(--color-text-secondary); font-size: 1.05rem; white-space: nowrap; }
+.logo { flex: none; font: 400 2.6rem/1 Tiro, serif; text-decoration: none; white-space: nowrap; }
+.logo svg { display: block; width: auto; height: 50px; overflow: visible; }
+.logo-l { fill: light-dark(#b3092f, #ee2b50); stroke: light-dark(#b3092f, #ee2b50); }
+.logo-rest { fill: currentColor; stroke: currentColor; }
+.today { margin: 0 auto 0 18px; color: var(--color-text-secondary); font-size: 1.05rem; white-space: nowrap; }
 .find { position: relative; width: min(300px, 26vw); }
 .find svg { position: absolute; left: 13px; top: 11px; color: var(--color-text-secondary); pointer-events: none; }
 .find input, .searchbar input, .nl input { box-sizing: border-box; width: 100%; height: 44px; padding: 0 14px; border: 1px solid var(--color-border-control); border-radius: var(--radius-element); background: none; color: inherit; font: inherit; }
@@ -187,6 +189,7 @@ summary { cursor: pointer; font-weight: 600; }
 .foot { background: var(--color-background-muted); font-size: 1.1rem; }
 .foot .wrap { display: grid; grid-template-columns: 1.1fr 1.1fr 1.1fr 1.4fr; gap: 36px var(--gap); padding-block: 48px 56px; }
 .foot .logo { display: inline-block; font-size: 2.1rem; }
+.foot .logo svg { height: 42px; }
 .foot p { margin-top: 10px; color: var(--color-text-secondary); }
 .foot h2 { margin: 0 0 6px; font-size: 1.3rem; font-weight: 700; line-height: 1.4; }
 .foot ul { columns: 2; margin: 0; padding: 0; list-style: none; }
@@ -209,6 +212,7 @@ summary { cursor: pointer; font-weight: 600; }
   .masthead { top: -60px; }
   .bar { height: 60px; gap: 2px; }
   .logo { font-size: 2.1rem; margin-right: auto; }
+  .logo svg { height: 42px; }
   .find, .only-wide, .today { display: none; }
   .only-small { display: grid; }
   .tool:last-of-type { margin-right: -11px; }
