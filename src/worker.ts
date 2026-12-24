@@ -1,5 +1,6 @@
 import { DurableObject, type Env } from "cloudflare:workers";
 import { app } from "./app.tsx";
+import { config, isHttps } from "./config.ts";
 import { migrate } from "./db.ts";
 import { attach, runJobs } from "./platform/cloudflare.ts";
 import { tick } from "./scheduler.ts";
@@ -24,6 +25,8 @@ export default {
   async fetch(request: Request, env: Env, ctx: { waitUntil(p: Promise<unknown>): void }): Promise<Response> {
     const site = () => env.SITE.get(env.SITE.idFromName("main"), { locationHint: "apac" }).fetch(request);
     const url = new URL(request.url);
+    // Only requests that came through Cloudflare carry cf-ray, so a copy on your own computer still opens over http.
+    if (url.protocol === "http:" && isHttps && url.hostname === new URL(config.siteUrl).hostname && request.headers.has("cf-ray")) { url.protocol = "https:"; return Response.redirect(url.toString(), 301); }
     if (request.method !== "GET" || PRIVATE.test(url.pathname) || /(^|;\s*)(__Host-)?sid=/.test(request.headers.get("cookie") ?? "")) return site();
     // Only the page number changes what these pages show, so other parts of the address do not make new copies.
     const page = url.searchParams.get("page"), key = new Request(url.origin + url.pathname + (page ? `?page=${encodeURIComponent(page)}` : ""));

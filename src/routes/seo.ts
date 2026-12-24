@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { config } from "../config.ts";
 import { all, categories, now, settings } from "../db.ts";
+import { REPRESENTS, TAG_MIN } from "../lib/content.ts";
 import { clip, escapeHtml as x, plain } from "../lib/text.ts";
 import type { Env } from "../types.ts";
 
@@ -32,13 +33,21 @@ seo.get("/ads.txt", async (c) => {
 
 const LIVE = "from articles a join categories c on c.slug=a.category where a.status='published' and a.is_sample=0";
 seo.get("/sitemap.xml", async (c) => {
-  const rows = await all(`select a.slug,a.updated_at,a.cover_id ${LIVE} order by a.published_at desc limit 45000`);
-  const authors = await all("select distinct u.slug from users u join articles a on a.author_id=u.id where a.status='published'");
-  const series = await all("select distinct s.slug from series s join articles a on a.series_id=s.id where a.status='published'");
-  const pages = ["/", "/latest", "/trending", ...(await categories()).map((k) => `/${k.slug}`), ...series.map((s) => `/series/${s.slug}`), ...authors.map((s) => `/author/${s.slug}`), "/about", "/contact", "/corrections", "/privacy", "/terms"];
+  // General photos are left out, as they are from shared links: their label stands on the page only. Cloudflare allows no LIKE pattern this long.
+  const rows = await all(`select a.slug,a.updated_at,(select id from media where id=a.cover_id and instr(credit,'${REPRESENTS}')<>1) photo ${LIVE} order by a.published_at desc limit 45000`);
+  const sections = await all(`select a.category slug,max(a.published_at) at ${LIVE} group by a.category`);
+  const tags = await all(`select t.value tag,max(a.published_at) at from (select a.tags,a.published_at ${LIVE}) a, json_each(a.tags) t group by t.value having count(*)>=${TAG_MIN} order by count(*) desc limit 2000`);
+  const desk = await all(`select 1 ${LIVE} and a.author_id is null limit 1`);
+  const authors = await all("select distinct u.slug from users u join articles a on a.author_id=u.id where a.status='published' and a.is_sample=0");
+  const series = await all("select distinct s.slug from series s join articles a on a.series_id=s.id where a.status='published' and a.is_sample=0");
+  // A section without stories asks search engines to skip it, so it is not listed either.
+  const newest = rows.length ? Math.max(...sections.map((k) => Number(k.at))) : 0;
+  const lists: [string, number][] = [["/", newest], ...(newest ? [["/latest", newest] as [string, number]] : []), ...sections.map((k): [string, number] => [`/${k.slug}`, Number(k.at)]), ...tags.map((t): [string, number] => [`/tag/${encodeURIComponent(t.tag)}`, Number(t.at)])];
+  const pages = ["/trending", ...series.map((s) => `/series/${s.slug}`), ...authors.map((s) => `/author/${s.slug}`), ...(desk.length ? ["/author/desk"] : []), "/about", "/contact", "/corrections", "/privacy", "/terms"];
   return xml(c, `<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">
+${lists.map(([p, at]) => `<url><loc>${x(U + p)}</loc>${at ? `<lastmod>${iso(at)}</lastmod>` : ""}</url>`).join("\n")}
 ${pages.map((p) => `<url><loc>${U}${p}</loc></url>`).join("\n")}
-${rows.map((r) => `<url><loc>${U}/news/${r.slug}</loc><lastmod>${iso(r.updated_at)}</lastmod>${r.cover_id ? `<image:image><image:loc>${U}/media/${r.cover_id}</image:loc></image:image>` : ""}</url>`).join("\n")}
+${rows.map((r) => `<url><loc>${U}/news/${r.slug}</loc><lastmod>${iso(r.updated_at)}</lastmod>${r.photo ? `<image:image><image:loc>${U}/media/${r.photo}</image:loc></image:image>` : ""}</url>`).join("\n")}
 </urlset>`);
 });
 
