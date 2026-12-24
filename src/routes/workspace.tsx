@@ -4,7 +4,8 @@ import { all, audit, categories, now, one, run, settings, type Row } from "../db
 import type { Env } from "../types.ts";
 import { atLeast, limited, requireRole } from "../lib/auth.ts";
 import { config } from "../config.ts";
-import { agentRunning, redraft } from "../agent/run.ts";
+import { agentRunning, later, redraft } from "../agent/run.ts";
+import { rewordArticle } from "../agent/reword.ts";
 import { assist, canAssist } from "../agent/assist.ts";
 import { blockers, createArticle, fullArticle, listPublished, publish, removeArticle, runChecks, saveArticle, search, snapshot, unpublish, wouldBlock, type ArticleInput } from "../lib/content.ts";
 import { dayKey, parseList, plain, slugify } from "../lib/text.ts";
@@ -143,6 +144,7 @@ workspace.get("/workspace/edit/:id", async (c) => {
             {extra.unchecked && <p className="warn">The fact check did not run. Compare every fact with the reports.</p>}
             {k.releaseOverlapPct >= 30 && <p className="warn">{k.releaseOverlapPct}% of phrases match the government release. This is allowed, but reads like a copy.</p>}
             {extra.single?.length > 0 && <><p><b>{extra.singleUsed ? "Only one outlet reported these, so they may appear only as a media report's claim" : "Left out, only one outlet reported it"}</b></p><ul lang="hi">{extra.single.map((d: string) => <li>{d}</li>)}</ul></>}
+            {!["published", "scheduled"].includes(a.status) && !k.cleared && config.geminiKey && <div id="reword-box" hidden={!k.tooClose}><button type="button" id="reword">Reword close passages</button><p className="soft">Gemini rephrases only the passages that match a source, and keeps names, numbers and facts. Takes up to a minute. The old text stays in History.</p></div>}
             <button type="button" className="quiet" id="recheck">Save and check again</button>
             {a.origin === "ai" && ["draft", "review"].includes(a.status) && !k.cleared && <form method="post" action={`/workspace/edit/${a.id}/rewrite`}><button className="quiet" disabled={!config.geminiKey}>Write this story again</button><p className="soft">Reads every report again and makes a new draft, which can take a few minutes. This one moves to the archive.</p></form>}
           </details>}
@@ -235,7 +237,9 @@ workspace.put("/workspace/api/:id", async (c) => {
 workspace.post("/workspace/edit/:id/rewrite", requireRole("editor"), async (c) => {
   const id = Number(c.req.param("id")), here = `/workspace/edit/${id}`;
   if (agentRunning()) return go(c, "/admin/agent", "", "Wait until the current run ends.");
-  try { const r = await redraft(id, c.get("user")!.id); return r.id ? c.redirect(`/workspace/edit/${r.id}`, 303) : go(c, here, "", r.reason); } catch (e) { return go(c, here, "", (e as Error).message); }
+  const u = c.get("user")!;
+  later(() => redraft(id, u.id), (why) => run("update articles set review_note=? where id=?", `Not written again: ${why}`, id));
+  return go(c, here, "Gemini is writing this story again. In a few minutes the new draft is under Review. If it does not work out, the reason appears here.");
 });
 workspace.post("/workspace/api/:id/:act", async (c) => {
   const u = c.get("user")!, a = await load(c), b = ((await c.req.json().catch(() => null)) ?? {}) as any, act = c.req.param("act"), editor = atLeast(u, "editor");
@@ -244,6 +248,11 @@ workspace.post("/workspace/api/:id/:act", async (c) => {
   // The action applies to the text the person is looking at, not to a newer one.
   if (["publish", "schedule", "submit"].includes(act) && Number(b.version) !== a.version) return no("This article changed since you opened it. Reload and look again.", 409);
   const set = async (status: string, note = "") => { await run("update articles set status=?,review_note=?,publish_at=null,updated_at=?,version=version+1 where id=?", status, note, now(), a.id); await audit(u.id, `article.${act}`, `article:${a.id}`, note); };
+  if (act === "reword") {
+    if (!config.geminiKey) return no("No Gemini key on the server yet.");
+    if (Number(b.version) !== a.version) return no("This article changed since you opened it. Reload and look again.", 409);
+    try { const why = await rewordArticle(a.id, u.id); return c.json({ go: `/workspace/edit/${a.id}?${why ? "err" : "ok"}=${encodeURIComponent(why || "The close passages were reworded. Read them once, then publish.")}` }); } catch (e) { return no((e as Error).message); }
+  }
   if (act === "submit") {
     if (!["draft", "changes"].includes(a.status)) return no("This article is not a draft.", 409);
     const why = await blockers(a.id); if (why.length) return no(why.join(" "));

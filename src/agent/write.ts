@@ -5,7 +5,7 @@ import { callJson, QuotaError } from "./gemini.ts";
 export const FLAGS = ["death", "minor", "sexual_violence", "communal", "self_harm", "court", "health_advice", "election"] as const;
 
 export interface Fact { fact: string; reports: number[]; claim_by?: string }
-export interface Facts { other_event: number[]; facts: Fact[]; disagreements: string[]; flags: string[] }
+export interface Facts { names: string[]; other_event: number[]; facts: Fact[]; disagreements: string[]; flags: string[] }
 export interface Draft { headline: string; headline_angle?: string; dek: string; slug: string; key_points: string[]; sections: { heading: string; paragraphs: string[] }[]; seo_title: string; seo_description: string; category: string; tags: string[]; photo_search: string }
 
 const str = { type: "STRING" }, strs = { type: "ARRAY", items: str }, int = { type: "INTEGER" };
@@ -51,9 +51,10 @@ const FACTS_PROMPT = `You are the researcher on a Hindi news desk. You read ever
 - If a statement is somebody's claim, promise or accusation, name them in "claim_by". Do not present it as settled.
 - Put points on which the reports differ in "disagreements".
 - Leave out opinion, anything you know from elsewhere, and anything no report states.
+- In "names", list every name of a person, place, office, organisation, scheme, law or event and every official title in the reports, exactly as written there, each without the words around it.
 - Add a flag for each sensitive subject that applies.`;
 export const findFacts = (model: string, cap: number, items: Row[]) => callJson<Facts>(model, FACTS_PROMPT, reportsText(items),
-  object({ other_event: list(int), facts: list(object({ fact: str, reports: list(int), claim_by: str }, ["claim_by"])), disagreements: strs, flags: list({ type: "STRING", enum: FLAGS }) }), cap, "medium");
+  object({ other_event: list(int), facts: list(object({ fact: str, reports: list(int), claim_by: str }, ["claim_by"])), disagreements: strs, names: strs, flags: list({ type: "STRING", enum: FLAGS }) }), cap, "medium");
 
 /* ---------- writing ---------- */
 const RULES = (cats: string, target: number) => `Rules that always apply, whatever the brief above says:

@@ -95,7 +95,7 @@ Staff land on the dashboard at `/workspace` after signing in, and `/admin` leads
 - The Press Information Bureau's 27 regional offices have feeds in English only. The agent reads a release's Hindi version when there is one, and otherwise Gemini writes from the English text. Offices count as one source.
 - Photos come from Press Information Bureau releases, whose [copyright policy](https://pib.gov.in/Content/102_2_Copyright-Policy.aspx) allows reuse when the source is named, or from government pictures on Wikimedia Commons under the Government Open Data License of India. Each keeps its credit and a link. DD News and Akashvani do not allow reuse, so do not mark them as government sources.
 - Auto-publish (`src/agent/auto.ts`) holds a draft for an editor on any doubt. Deaths, minors, sexual violence, communal and self-harm stories are always held.
-- Publishing is blocked when the wording is too close to a source. Numbers that no report contains are flagged.
+- Publishing is blocked when the wording is too close to a source. The agent rewords such passages itself before a draft is saved, and the composer has a button for it. Names and official titles do not count as copied. Numbers that no report contains are flagged.
 - AI drafts carry the news desk's byline. The public pages do not mention AI unless Admin > Settings > Label AI-assisted articles is on.
 
 On Gemini's free tier, Google may use what is sent to it to improve its products, so the agent sends only published news text. The composer's suggestions send the draft someone is working on. Reader data is never sent.

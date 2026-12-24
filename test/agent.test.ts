@@ -8,6 +8,7 @@ import { all, DEFAULTS, migrate, now, one, run, setSetting, settings } from "../
 import { act, decideAgain, nextSlot, publishQueued, reasonsToHold, takeDown } from "../src/agent/auto.ts";
 import { extractRelease } from "../src/agent/feeds.ts";
 import { searchCommons } from "../src/agent/photos.ts";
+import { rewordArticle } from "../src/agent/reword.ts";
 import { redraft, runAgent } from "../src/agent/run.ts";
 import { withoutShared } from "../src/lib/text.ts";
 import { mergeStories } from "../src/agent/cluster.ts";
@@ -23,7 +24,7 @@ const feeds: Record<string, string> = {
   c: item("c1", "रामगढ़: नए पुल से 40 गांव जुड़े, शनिवार को उद्घाटन", "85 करोड़ रुपये से बने पुल का उद्घाटन शनिवार को हुआ।") + item("c2", "टेस्ट सीरीज पर टीम इंडिया का कब्जा, आखिरी मैच जीता", "भारत ने टेस्ट सीरीज जीत ली।"),
 };
 const seen: any[] = [];
-let groups: string[] = [], copy = false, status = 200, doubt = false, flags: string[] = [];
+let reword: ((t: string) => string) | null = null, groups: string[] = [], copy = false, status = 200, doubt = false, flags: string[] = [];
 /** A PNG header is all the site reads to learn a picture's size. */
 const png = (w: number, h: number) => { const b = Buffer.alloc(64); Buffer.from([0x89, 0x50, 0x4e, 0x47, 13, 10, 26, 10]).copy(b); b.writeUInt32BE(w, 16); b.writeUInt32BE(h, 20); return b; };
 const release = `<html><img src="/WriteReadData/specificdocs/photo/banner.png"><h2>पोलावरम बांध को मंज़ूरी</h2><div>प्रविष्टि तिथि: ${new Date(Date.now() + 5.5 * 3600e3).toUTCString().replace(/^\w+, (\d+) (\w+) (\d+) .*/, (_m, d, m, y) => `${+d} ${m.toUpperCase()} ${y}`)} 12:05AM by PIB Delhi</div>
@@ -41,6 +42,7 @@ const server = createServer((req, res) => {
     const q = JSON.parse(b); seen.push({ url: req.url, user: q.contents[0].parts[0].text }); res.statusCode = status;
     const asks = (t: string) => q.systemInstruction.parts[0].text.includes(t), answer = (o: object) => res.end(JSON.stringify({ candidates: [{ finishReason: "STOP", content: { parts: [{ text: JSON.stringify(o) }] } }] }));
     if (status === 200 && asks("fact checker")) return void answer({ unsupported: doubt ? [{ statement: "ग़लत बात", problem: "No report says so." }] : [] });
+    if (status === 200 && reword && asks("You are a copy editor")) return void answer({ names: ["रामगढ़"], texts: q.contents[0].parts[0].text.split("\n\n").map((t: string, i: number) => ({ number: i + 1, text: reword!(t.split("\n")[0].replace(/^\d+\. /, "")) })) });
     if (status === 200 && asks("You group headlines")) return void answer({ groups: [q.contents[0].parts[0].text.split("\n").flatMap((t: string, i: number) => (groups.some((g) => t.includes(g)) ? [i + 1] : []))] });
     if (status === 200 && asks("photo editor")) return void answer({ best: 1, alt: "नदी पर बना नया पुल" });
     if (status === 200 && asks("You choose stories")) return void answer({ scores: q.contents[0].parts[0].text.split("\n").map((t: string, i: number) => ({ number: i + 1, score: /बधाई/.test(t) ? 1 : 7 })) });
@@ -82,6 +84,18 @@ test("a draft that copies a source cannot be published", async () => {
   copy = true; await runAgent("test"); copy = false;
   const a = (await one("select id,checks from articles where origin='ai'"))!; assert.equal(JSON.parse(a.checks).tooClose, true);
   assert.match((await blockers(a.id)).join(), /too close/); assert.ok((await publish(a.id, null)).length); assert.equal((await one("select status from articles where id=?", a.id))!.status, "review");
+});
+test("wording too close to a source is reworded, unless the new version changes a figure", async () => {
+  const a = (await one("select * from articles where origin='ai'"))!, own = "अब 40 बस्तियों का रास्ता छोटा हुआ, क्योंकि रामगढ़ वाला पुल शनिवार से चल पड़ा। इस काम में 85 करोड़ रुपये लगे।";
+  const checks = async () => JSON.parse((await one("select checks from articles where id=?", a.id))!.checks);
+  assert.equal((await checks()).tooClose, true);
+  reword = () => own.replace("85", "95"); assert.match(await rewordArticle(a.id, 1), /still too close/); assert.equal((await one("select body from articles where id=?", a.id))!.body, a.body);
+  reword = () => own; assert.equal(await rewordArticle(a.id, 1), ""); const b = (await one("select body,version from articles where id=?", a.id))!; assert.ok(b.body.includes(own)); assert.equal(b.version, a.version + 1);
+  assert.equal((await checks()).tooClose, false); assert.deepEqual(await blockers(a.id), []); assert.ok((await checks()).names.includes("रामगढ़"));
+  // The same happens by itself while a draft is written.
+  await run("delete from articles where id=?", a.id); await run("update clusters set status='new',article_id=null where id=?", a.cluster_id);
+  copy = true; await runAgent("test"); copy = false; reword = null;
+  const c = (await one("select body,checks from articles where origin='ai'"))!; assert.ok(c.body.includes(own)); assert.equal(JSON.parse(c.checks).tooClose, false);
 });
 test("auto-publish works only when switched on and only for allowed sections", async () => {
   const again = async () => { const c = (await one("select cluster_id from articles where origin='ai'"))!.cluster_id; await run("delete from articles where origin='ai'"); await run("update clusters set status='new',article_id=null where id=?", c); await runAgent("test"); return (await one("select status from articles where origin='ai'"))!.status; };

@@ -1,12 +1,13 @@
 import { all, audit, categories, now, one, run, settings, type Row } from "../db.ts";
 import { background } from "#platform";
-import { CLEARED, createArticle, runChecks } from "../lib/content.ts";
+import { CLEARED, comparable, createArticle, runChecks } from "../lib/content.ts";
 import { escapeHtml } from "../lib/text.ts";
 import { decide } from "./auto.ts";
 import { EDITOR_BRIEF } from "./brief.ts";
 import { clusterItems, clusterItemsOf, detach, mergeStories } from "./cluster.ts";
 import { DEVANAGARI, fetchFeed, readPages, readReleases } from "./feeds.ts";
 import { QuotaError } from "./gemini.ts";
+import { cleanNames, rewordClose } from "./reword.ts";
 import { dropUnusedPhotos, findPhoto } from "./photos.ts";
 import { checkStory, draftWords, findFacts, hindiTitles, scoreStories, writeStory, type Fact } from "./write.ts";
 
@@ -19,11 +20,17 @@ const minOutlets = (s: Record<string, string>) => Math.max(2, Number(s.agent_min
 /** How far back reports count as news. Never longer than they are kept. */
 export const windowOf = (s: Record<string, string>) => Math.min(Number(s.agent_window_hours), Number(s.agent_keep_hours)) * 3600e3;
 
-let drafting = 0;
+/** Start times of drafts in progress. One that was cut off stops counting after a while. */
+const drafts = new Set<{ at: number }>();
+const drafting = () => [...drafts].some((d) => d.at > now() - 15 * 60e3);
+const inWork = async <T,>(job: () => Promise<T>): Promise<T> => { const d = { at: now() }; drafts.add(d); try { return await job(); } finally { drafts.delete(d); } };
+/** Runs a draft or a rewrite without keeping the page waiting: it can take minutes, and leaving the page must not cut it off. */
+export function later(job: () => Promise<{ id?: number; reason?: string }>, failed: (why: string) => Promise<unknown>) {
+  background(async () => { try { const r = await job(); if (!r.id) await failed(r.reason ?? "Nothing was written."); } catch (e) { await failed((e as Error).message); } });
+}
 /** Turns one story into a draft for review. Returns the article id, or a reason it was left. */
 export async function draftCluster(clusterId: number, userId: number | null = null) {
-  drafting++;
-  try { return await makeDraft(clusterId, userId); } finally { drafting--; }
+  return inWork(() => makeDraft(clusterId, userId));
 }
 /** Writes an unpublished AI draft again from its reports. The old one moves to the archive. */
 export async function redraft(articleId: number, userId: number): Promise<{ id?: number; reason?: string }> {
@@ -31,29 +38,26 @@ export async function redraft(articleId: number, userId: number): Promise<{ id?:
   if (!a || a.origin !== "ai" || !a.cluster_id || !["draft", "review"].includes(a.status)) return { reason: "Only an unpublished AI draft can be written again." };
   const texts = await all("select page_status from items where cluster_id=?", a.cluster_id);
   if (!texts.length || texts.some((i) => i.page_status === CLEARED)) return { reason: "The reports behind this draft have been deleted, so it cannot be written again." };
-  const back = () => run("update clusters set status='drafted',article_id=? where id=?", articleId, a.cluster_id);
-  drafting++;
-  try {
-    await run("update clusters set status='new',article_id=null where id=?", a.cluster_id);
-    const r = await makeDraft(a.cluster_id, userId);
-    if (!r.id) { await back(); return r; }
+  return inWork(async () => {
+    const r = await makeDraft(a.cluster_id, userId, articleId);
+    if (!r.id) return r;
     await run("update articles set status='archived',updated_at=?,version=version+1 where id=?", now(), articleId);
     await run("delete from auto_decisions where article_id=?", articleId);
     await audit(userId, "agent.redraft", `article:${articleId}`, `article:${r.id}`);
     return r;
-  } catch (e) { await back(); throw e; } finally { drafting--; }
+  });
 }
-async function makeDraft(clusterId: number, userId: number | null): Promise<{ id?: number; reason?: string; note?: string }> {
+async function makeDraft(clusterId: number, userId: number | null, instead = 0): Promise<{ id?: number; reason?: string; note?: string }> {
   const s = await settings();
   const cluster = await one("select * from clusters where id=?", clusterId);
   if (!cluster) return { reason: "The story no longer exists." };
-  if (cluster.article_id) return { reason: "This story already has a draft." };
+  if (cluster.article_id && Number(cluster.article_id) !== instead) return { reason: "This story already has a draft." };
   const cap = Number(s.agent_daily_calls), capFacts = Number(s.agent_daily_calls_facts);
   await readPages(clusterId);
   // At most two reports per outlet, so no single one dominates.
   const per: Record<string, number> = {};
   let items = (await clusterItemsOf(clusterId)).filter((i) => (per[i.outlet] = (per[i.outlet] ?? 0) + 1) <= 2).slice(0, 8);
-  const leave = async (reason: string) => { await run("update clusters set status='thin', note=? where id=?", reason, clusterId); return { reason }; };
+  const leave = async (reason: string) => { if (!instead) await run("update clusters set status='thin', note=? where id=?", reason, clusterId); return { reason }; };
   const tooFew = () => !items.some((i) => i.official && i.body) && (s.agent_sources === "official_only" || new Set(items.map((i) => i.outlet)).size < minOutlets(s));
   if (tooFew()) return leave("Too few outlets have reported this.");
 
@@ -79,6 +83,17 @@ async function makeDraft(clusterId: number, userId: number | null): Promise<{ id
   const d = await writeStory(s.agent_model_write, cap, s.agent_brief.trim() || EDITOR_BRIEF, cats.map((c) => `${c.slug} (${c.name})`).join(", "), Number(s.agent_words),
     { releases: items.filter((i) => i.official && i.body), confirmed, single: useSingle ? single : [], disagreements: facts.disagreements });
   if (draftWords(d) < least) return leave(`Gemini could write only ${draftWords(d)} words from these reports.`);
+  // Wording that runs too close to an outlet is put right before anyone sees the draft. If this fails, the copy check still blocks it.
+  let names = cleanNames(facts.names), reworded = 0;
+  try {
+    const src = await comparable(clusterId), at = 3 + d.key_points.length;
+    if (src) {
+      const r = await rewordClose([d.headline, d.headline_angle ?? "", d.dek, ...d.key_points, ...d.sections.flatMap((x) => [x.heading ?? "", ...x.paragraphs])], src, names);
+      [d.headline, d.headline_angle, d.dek] = r.texts; d.key_points = r.texts.slice(3, at);
+      let n = at; for (const x of d.sections) { x.heading = r.texts[n++]; x.paragraphs = x.paragraphs.map(() => r.texts[n++]); }
+      names = r.names; reworded = r.changed;
+    }
+  } catch { /* The draft is kept as it is. */ }
   const body = d.sections.map((x) => (x.heading?.trim() ? `<h2>${escapeHtml(x.heading.trim())}</h2>` : "") + x.paragraphs.map((p) => `<p>${escapeHtml(p.trim())}</p>`).join("")).join("");
   const angle = (d.headline_angle ?? "").trim().slice(0, 200);
   // The story is kept even when the fact check or the photo fails. Auto-publish then holds it.
@@ -89,10 +104,10 @@ async function makeDraft(clusterId: number, userId: number | null): Promise<{ id
     title: d.headline, dek: d.dek, body, key_points: d.key_points, category: cats.some((c) => c.slug === d.category) ? d.category : cats[0].slug, cover_id: photo.id,
     tags: d.tags, seo_title: d.seo_title, seo_description: d.seo_description, slug: d.slug,
     no_ads: facts.flags.some((x) => ["death", "sexual_violence", "communal", "self_harm"].includes(x)),
-  }, { status: "review", origin: "ai", cluster_id: clusterId, checks: { headlines: [d.headline, angle, d.seo_title].filter(Boolean), flags: facts.flags, single: single.map((f) => f.fact), singleUsed: useSingle, disagreements: facts.disagreements, unsupported, unchecked }, user_id: userId });
+  }, { status: "review", origin: "ai", cluster_id: clusterId, checks: { names, headlines: [d.headline, angle, d.seo_title].filter(Boolean), flags: facts.flags, single: single.map((f) => f.fact), singleUsed: useSingle, disagreements: facts.disagreements, unsupported, unchecked }, user_id: userId });
   await run("update clusters set status='drafted', article_id=?, note='' where id=?", id, clusterId);
   const { words } = await runChecks(id), outlets = new Set(items.map((i) => i.outlet)).size;
-  const note = [`${words} words`, `${outlets} ${outlets === 1 ? "source" : "sources"}`, photo.note].filter(Boolean).join(", ");
+  const note = [`${words} words`, `${outlets} ${outlets === 1 ? "source" : "sources"}`, photo.note, reworded && `${reworded} close passages reworded`].filter(Boolean).join(", ");
   await audit(userId, "agent.draft", `article:${id}`, note);
   return { id, note };
 }
@@ -127,7 +142,7 @@ async function flush() {
   await run("delete from seen where at<?", now() - 30 * 864e5);
 }
 /** Runs every few minutes, but never while the agent is reading. */
-export async function flushFetched() { if (!running && !drafting) await flush(); }
+export async function flushFetched() { if (!running && !drafting()) await flush(); }
 
 /**
  * One run, cut into steps. Cloudflare's free plan allows 50 requests to other sites in one go, and a run needs more,
@@ -184,7 +199,7 @@ async function begin(trigger: string): Promise<{ id: number; step: () => Promise
     }
   };
   const tidy = async () => {
-    if (!drafting) await flush();
+    if (!drafting()) await flush();
     await dropUnusedPhotos();
   };
   const todo: (() => Promise<unknown>)[] = [() => feeds()];

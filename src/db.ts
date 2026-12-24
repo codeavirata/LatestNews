@@ -248,6 +248,9 @@ export async function migrate() {
     await run("update clusters set status='new',note='' where status='thin'");
     await setSetting("thin_retried", "1");
   }
+  // A rewrite that was cut off could leave a story without its draft. The two are joined again.
+  const lost = "select max(id) from articles where cluster_id=clusters.id and status<>'archived'";
+  await run(`update clusters set status='drafted',article_id=(${lost}) where article_id is null and (${lost}) is not null`);
   if (!(await one("select 1 from settings where key='owner_brief'"))) {
     // The owner wrote a new brief and asked for more detailed articles.
     await setSetting("agent_brief", EDITOR_BRIEF);

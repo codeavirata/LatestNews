@@ -12,7 +12,7 @@ import { addSamples } from "../lib/samples.ts";
 import { fetchFeed } from "../agent/feeds.ts";
 import { isPib } from "../agent/pib.ts";
 import { EDITOR_BRIEF } from "../agent/brief.ts";
-import { agentRunning, draftCluster, SOURCES, startAgent, windowOf } from "../agent/run.ts";
+import { agentRunning, draftCluster, later, SOURCES, startAgent, windowOf } from "../agent/run.ts";
 import { Desk, Field, Toggle, when } from "../views/admin-layout.tsx";
 import { ReadsChart, readsPerDay } from "../views/chart.tsx";
 import { Area, Pick } from "../views/form.tsx";
@@ -179,7 +179,9 @@ admin.post("/admin/agent/story/:id", async (c) => {
   const id = Number(c.req.param("id"));
   if ((await body(c)).get("do") === "dismiss") { await run("update clusters set status='dismissed' where id=? and article_id is null", id); return go(c, "/admin/agent"); }
   if (agentRunning()) return go(c, "/admin/agent", "", "Wait until the current run ends.");
-  try { const r = await draftCluster(id, me(c).id); return r.id ? c.redirect(`/workspace/edit/${r.id}`, 303) : go(c, "/admin/agent", "", r.reason); } catch (e) { return go(c, "/admin/agent", "", (e as Error).message); }
+  const u = me(c).id;
+  later(() => draftCluster(id, u), (why) => run("update clusters set note=? where id=?", why.slice(0, 300), id));
+  return go(c, "/admin/agent", "Gemini is writing the story. Reload in a few minutes: the draft, or the reason there is none, appears beside it.");
 });
 
 /* ---------- users ---------- */
