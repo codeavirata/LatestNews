@@ -187,10 +187,14 @@ pub.get("/news/:slug", async (c) => {
   return a ? articlePage(c, a) : c.notFound();
 });
 
+const PART_NAME = /<h([23])>(?:\s|&nbsp;|<\/?strong>)*(?:लीड|पूरी कहानी)(?:\s|:|&nbsp;|<\/?strong>)*<\/h\1>/g;
+const OWN_NUMBERS = new RegExp("<h[23]>(?:\\s|<strong>)*मुख्य आ[ँं]कड़े".normalize("NFC"));
 /** Also used for previews in the workspace, so editors see exactly what readers get. */
 export async function articlePage(c: Context<Env>, a: Row, preview = false) {
   const user = c.get("user"), s = await settings();
-  const points = parseList(a.key_points), tags = parseList(a.tags);
+  // Text pasted from elsewhere can carry its own key numbers section, and the bare names of its parts as headings. Neither is shown to readers.
+  a.body = a.body.replace(PART_NAME, "");
+  const points = OWN_NUMBERS.test(a.body.normalize("NFC")) ? [] : parseList(a.key_points), tags = parseList(a.tags);
   const corrections = await all("select note,created_at from corrections where article_id=? order by id", a.id);
   const saved = user && (await one("select 1 from bookmarks where user_id=? and article_id=?", user.id, a.id));
   const reviewer = a.reviewer_id && a.reviewer_id !== a.author_id ? await one("select name from users where id=?", a.reviewer_id) : null;
