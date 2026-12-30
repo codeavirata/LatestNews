@@ -2,7 +2,7 @@
 
 A Hindi news website with an AI drafting desk, for latestnews.naivebit.com.
 
-The agent reads government releases and news outlets' RSS feeds, groups reports of the same event, and has an AI model (Claude Haiku 5.5, or Google Gemini) read them all and list the facts. A second call, acting as the site's editor, writes a full story from the government text and those facts. It never sees a news outlet's sentences. A third call checks the story against every report. Drafts wait for an editor unless an admin turns on auto-publish.
+The agent reads government releases and news outlets' RSS feeds, groups reports of the same event, and has an AI model (Cloudflare Workers AI, Claude Haiku 5.5 or Google Gemini) read them all and list the facts. A second call, acting as the site's editor, writes a full story from the government text and those facts. It never sees a news outlet's sentences. A third call checks the story against every report. Drafts wait for an editor unless an admin turns on auto-publish.
 
 ## Run it
 
@@ -57,7 +57,7 @@ Point `latestnews.naivebit.com` at the host with a DNS record, and set these on 
 
 ## Before launch
 
-1. Admin > News agent: choose the AI model, press Test the AI in use, set the daily limit (US cents for Claude, the calls shown in AI Studio for Gemini), and press Read now on each outlet. Check each outlet's terms.
+1. Admin > News agent: choose the AI model, press Test the AI in use, set the daily limit (neurons for Workers AI, US cents for Claude, the calls shown in AI Studio for Gemini), and press Read now on each outlet. Check each outlet's terms.
 2. Admin > Settings: fill in the publisher, contact and grievance officer details. Delete the samples. Turn off "Keep the site out of search engines".
 3. Have someone who knows the law read the Privacy and Terms pages.
 4. Add the site to Google Search Console and submit `/sitemap.xml` and `/news-sitemap.xml`.
@@ -99,13 +99,13 @@ Staff land on the dashboard at `/workspace` after signing in, and `/admin` leads
 - Publishing is blocked when the wording is too close to a source. The agent rewords such passages itself before a draft is saved, and the composer has a button for it. Names and official titles do not count as copied. Numbers that no report contains are flagged.
 - AI drafts carry the news desk's byline. The public pages do not mention AI unless Admin > Settings > Label AI-assisted articles is on.
 
-Admin > News agent has the choice of AI model: Claude Haiku 5.5 (paid), Gemini Flash or Gemini Flash-Lite (free). Claude is the default, and Gemini does the work while there is no `ANTHROPIC_API_KEY`. Claude stops for the day at the amount set there, worked out from the token counts it reports.
+Admin > News agent has the choice of AI model: Cloudflare Workers AI (Gemma 4, free), Claude Haiku 5.5 (paid), Gemini Flash or Gemini Flash-Lite (free). Workers AI is the default and needs no key: it writes the stories, and Gemini Flash-Lite still reads and checks while `GEMINI_API_KEY` is set. Its free allowance, 10,000 neurons a day, is shared by the whole Cloudflare account, so the page has a daily limit for this site. Where the chosen AI cannot work, another one with a key does. On Node there is no Workers AI. Claude stops for the day at the amount set there, worked out from the token counts it reports.
 
 On Gemini's free tier, Google may use what is sent to it to improve its products, so the agent sends only published news text. The composer's suggestions send the draft someone is working on. Reader data is never sent.
 
 ## Where things are
 
-`src/agent` holds the agent: `brief.ts` the editor's brief that Admin > News agent can change, `ai.ts` the choice of AI, `claude.ts` and `gemini.ts` the calls to each, `write.ts` every prompt, `feeds.ts` and `cluster.ts` reading and grouping, `pib.ts` the government feeds, `photos.ts` cover photos, `auto.ts` auto-publish, `run.ts` a run from start to end, cut into steps because free Workers may make 50 requests at a time. `src/routes` pages: `newsroom.tsx` has the dashboard, home page, planner and tags, `workspace.tsx` the articles, composer and media, `autopublish.tsx` the auto-publish controls, `admin.tsx` the rest. `src/views` layout and schema markup. `src/client/editor.ts` the composer. `src/db.ts` tables and default settings. `src/platform` the few things that differ between Node and Cloudflare, `src/index.ts` and `src/worker.ts` their starting points. Fonts are Anek Devanagari (narrowed to 88% width) for headlines, menus and the Latest News wordmark, and Tiro Devanagari Hindi for article text, under the licences in `public/fonts`.
+`src/agent` holds the agent: `brief.ts` the editor's brief that Admin > News agent can change, `ai.ts` the choice of AI, `cloudflare.ts`, `claude.ts` and `gemini.ts` the calls to each, `write.ts` every prompt, `feeds.ts` and `cluster.ts` reading and grouping, `pib.ts` the government feeds, `photos.ts` cover photos, `auto.ts` auto-publish, `run.ts` a run from start to end, cut into steps because free Workers may make 50 requests at a time. `src/routes` pages: `newsroom.tsx` has the dashboard, home page, planner and tags, `workspace.tsx` the articles, composer and media, `autopublish.tsx` the auto-publish controls, `admin.tsx` the rest. `src/views` layout and schema markup. `src/client/editor.ts` the composer. `src/db.ts` tables and default settings. `src/platform` the few things that differ between Node and Cloudflare, `src/index.ts` and `src/worker.ts` their starting points. Fonts are Anek Devanagari (narrowed to 88% width) for headlines, menus and the Latest News wordmark, and Tiro Devanagari Hindi for article text, under the licences in `public/fonts`.
 
 ## Design
 

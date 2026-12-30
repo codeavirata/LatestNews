@@ -1,10 +1,10 @@
-import { all, DEFAULTS, now, one, run, type Row } from "../db.ts";
+import { all, now, one, run, type Row } from "../db.ts";
 import { dimensions, sniff } from "../lib/images.ts";
 import { clip, plain, decodeEntities } from "../lib/text.ts";
 import type { PageImage } from "./feeds.ts";
 import { apiJson, politeImage } from "./fetch.ts";
 import { openverseState, searchOpenverse } from "./openverse.ts";
-import { aiSettings, callJson, usesClaude } from "./ai.ts";
+import { aiSettings, callJson, lightModel } from "./ai.ts";
 import { REPRESENTS } from "../lib/content.ts";
 import { libraryCredit, searchLibrary } from "./library.ts";
 import type { Part } from "./gemini.ts";
@@ -124,7 +124,7 @@ export interface Story { title: string; dek: string; text: string; flags: string
 /** Finds a cover photo that no other article has and stores it in the media library. `failed` means that it is worth trying again later. */
 export async function findPhoto(s: Record<string, string>, story: Story, items: Row[], except = 0): Promise<{ id: number | null; note: string; failed: boolean }> {
   // Google counts free calls for each model. The light one has the most, and photos must not use up those meant for writing.
-  const model = usesClaude(s) ? s.agent_model_facts : DEFAULTS.agent_model_facts, cap = Number(s.agent_daily_calls_facts), tried: string[] = [], sensitive = story.flags.some((f) => NO_FILE_PHOTO.includes(f));
+  const model = lightModel(s), cap = Number(s.agent_daily_calls_facts), tried: string[] = [], sensitive = story.flags.some((f) => NO_FILE_PHOTO.includes(f));
   const used = await taken(except), left = { n: DOWNLOADS }, wider = openverseState(s) === "on";
   let failed = false, want: Promise<Wanted> | undefined;
   const wanted = () => (want ??= subjects(model, cap, story));

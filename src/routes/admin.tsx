@@ -7,8 +7,9 @@ import { createInvite, requireRole, ROLES, validEmail, type Role } from "../lib/
 import { emailReady, mailLayout, sendMail } from "../lib/email.ts";
 import { articleUrl, CLEARED, listPublished, removeArticle } from "../lib/content.ts";
 import { dayKey, escapeHtml, parseList } from "../lib/text.ts";
-import { aiName, aiSettings, CHOICES, hasAi, hasKey, inUse, usesClaude } from "../agent/ai.ts";
+import { aiName, aiSettings, CHOICES, hasAi, hasKey, inUse, usesClaude, usesCloudflare } from "../agent/ai.ts";
 import { spentToday, tryClaude } from "../agent/claude.ts";
+import { neuronsToday, tryCloudflare } from "../agent/cloudflare.ts";
 import { listModels, usedToday } from "../agent/gemini.ts";
 import { addSamples } from "../lib/samples.ts";
 import { fetchFeed } from "../agent/feeds.ts";
@@ -107,21 +108,22 @@ admin.get("/admin/agent", async (c) => {
   const table = (list: Row[]) => <div className="scroll"><table><thead><tr><th>Outlet and feed</th><th>Last read</th><th className="n">Stories kept</th><th></th></tr></thead><tbody>{list.map((f) => <tr key={f.id}>
         <td><b lang="hi">{f.outlet}</b>{f.official ? <span className="chip">Government</span> : null}<br /><span className="soft url">{f.url}</span>{f.last_error && <span className="bad">{f.last_error}</span>}</td><td data-l="Last read">{when(f.last_ok_at)}</td><td className="n" data-l="Stories kept">{f.items}</td>
         <td><form className="inline" method="post" action={`/admin/agent/feed/${f.id}`}><button className="quiet" name="do" value="test">Read now</button><button className="quiet" name="do" value="toggle">{f.enabled ? "Pause" : "Resume"}</button>{!f.official && <button className="quiet" name="do" value="pages">{f.read_pages ? "Feed only" : "Read full pages"}</button>}<button className="quiet" name="do" value="official">{f.official ? "Not government" : "Mark as government"}</button><button className="quiet danger" name="do" value="delete">Remove</button></form></td></tr>)}</tbody></table></div>;
-  const wider = openverseState(saved), doing = agentNow(), used = [s.agent_model_facts, s.agent_model_write], claude = usesClaude(s), ai = inUse(s), chosen = CHOICES.find((x) => x.id === s.agent_ai) ?? ai;
+  const wider = openverseState(saved), doing = agentNow(), used = [s.agent_model_facts, s.agent_model_write], claude = usesClaude(s), cloud = usesCloudflare(s), ai = inUse(s), chosen = CHOICES.find((x) => x.id === s.agent_ai) ?? ai;
   return page(c, <Desk title="News agent" path="/admin/agent" user={me(c)} {...notes(c)} actions={<form method="post" action={doing ? "/admin/agent/stop" : "/admin/agent/run"}><button className={doing ? "danger" : undefined}>{doing ? "Stop the run" : "Run now"}</button></form>}>
       {doing && <div className="card" role="status"><h2>The agent is working</h2><p lang="hi">{doing.doing}</p><p className="soft">Started {Math.max(1, Math.round((now() - doing.since) / 60e3))} min ago{doing.left ? `, ${doing.left} more ${doing.left === 1 ? "story" : "stories"} after this one` : ""}. A story takes 2 to 4 minutes. You can ask for a story of your own meanwhile: it is written next. <a href="/admin/agent">Reload to see where it is</a></p></div>}
       <form className="card" id="model" method="post" action="/admin/agent/ai">
         <h2>AI model</h2>
-        <p>{!hasAi() ? "No AI has a key yet. Stories are collected and grouped, but nothing can be written." : chosen !== ai ? `You chose ${chosen.name}. It has no key yet, so ${ai.name} does the work until you add one.` : `${ai.name} reads the reports and writes the articles.`}</p>
-        <fieldset><legend>Which AI should write?</legend>{CHOICES.map((x) => <label key={x.id} className="toggle"><input type="radio" name="agent_ai" value={x.id} defaultChecked={x.id === chosen.id} /><span><b>{x.name}</b> <span className="chip">{x.paid ? "Paid" : "Free"}</span> <span className={hasKey(x.id) ? "good" : "bad"}>{hasKey(x.id) ? "Key is set up" : "Needs a key"}</span><span className="soft">{x.about}</span></span></label>)}</fieldset>
+        <p>{!hasAi() ? "No AI has a key yet. Stories are collected and grouped, but nothing can be written." : chosen !== ai ? `You chose ${chosen.name}. ${chosen.id === "cloudflare" ? `It is not available here, so ${ai.name} does the work.` : `It has no key yet, so ${ai.name} does the work until you add one.`}` : cloud && hasKey("gemini") ? `${ai.name} writes the articles. Gemini reads the reports and checks the facts.` : `${ai.name} reads the reports and writes the articles.`}</p>
+        <fieldset><legend>Which AI should write?</legend>{CHOICES.map((x) => <label key={x.id} className="toggle"><input type="radio" name="agent_ai" value={x.id} defaultChecked={x.id === chosen.id} /><span><b>{x.name}</b> <span className="chip">{x.paid ? "Paid" : "Free"}</span> <span className={hasKey(x.id) ? "good" : "bad"}>{x.id === "cloudflare" ? (hasKey(x.id) ? "Ready, needs no key" : "Only on Cloudflare") : hasKey(x.id) ? "Key is set up" : "Needs a key"}</span><span className="soft">{x.about}</span></span></label>)}</fieldset>
         <Field label="Most to spend on Claude in a day, in US cents" name="agent_claude_cents" type="number" min={1} max={5000} value={s.agent_claude_cents} hint={`Writing stops for the day at this amount. Spent today: about ${(100 * (await spentToday())).toFixed(1)} cents.`} required />
+        <Field label="Most neurons for Workers AI in a day" name="agent_cf_neurons" type="number" min={100} max={1000000} value={s.agent_cf_neurons} hint={`Cloudflare gives 10,000 free a day to all your sites together, and NaiveBit uses them too. A story takes roughly 100 to 300. Used here today: ${num(Math.round(await neuronsToday()))}.`} required />
         <div className="acts"><button>Save</button> <button className="quiet" formAction="/admin/agent/models" formNoValidate>Test the AI in use</button></div>
         {(["claude", "gemini"] as const).filter((k) => !hasKey(k)).map((k) => <details key={k}><summary>{`How to add the ${k === "claude" ? "Claude" : "Gemini"} key`}</summary><ol>
           <li>{k === "claude" ? <>Make a key in the <a href="https://platform.claude.com/settings/keys" target="_blank" rel="noopener noreferrer">Claude Console</a>, and buy credit under Billing. The smallest amount is $5.</> : <>Make a free key in <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">Google AI Studio</a>.</>}</li>
           <li>In the Cloudflare dashboard, open Workers &amp; Pages, then latestnews, then Settings, then Variables and Secrets.</li>
           <li>Press Add, choose the type Secret, enter the name <b>{k === "claude" ? "ANTHROPIC_API_KEY" : "GEMINI_API_KEY"}</b>, paste the key as the value, and press Deploy.</li></ol></details>)}
       </form>
-      <p>{s.agent_enabled === "1" ? `Runs every ${s.agent_interval_min} minutes.` : "Not running on a schedule."} {claude ? "" : `Gemini calls today: ${await usedToday(used[0])} of ${s.agent_daily_calls_facts} for reading and checking, ${await usedToday(used[1])} of ${s.agent_daily_calls} for writing.`} Drafts {s.autopublish === "1" ? "can go out without an editor" : "wait for an editor"}: <a href="/admin/autopublish">auto-publish controls</a>.</p>
+      <p>{s.agent_enabled === "1" ? `Runs every ${s.agent_interval_min} minutes.` : "Not running on a schedule."} {claude || used[0].startsWith("@cf/") ? "" : `Gemini calls today: ${await usedToday(used[0])} of ${s.agent_daily_calls_facts} for reading and checking${cloud ? "" : `, ${await usedToday(used[1])} of ${s.agent_daily_calls} for writing`}.`} Drafts {s.autopublish === "1" ? "can go out without an editor" : "wait for an editor"}: <a href="/admin/autopublish">auto-publish controls</a>.</p>
       <nav className="tabs jump" aria-label="On this page"><a href="#stories">Stories</a><a href="#sources">Sources</a><a href="#settings">Settings</a><a href="#runs">Recent runs</a></nav>
       <h2 id="stories">Stories</h2><p className="soft">Government releases, and events that several outlets reported. Reports of the same event stand under one headline. Collected now: {num(held.n)} reports in {num(held.g)} stories. Each is deleted {s.agent_keep_hours} hours after its source published it.</p>
       {stories.length ? <div className="scroll"><table><thead><tr><th>Story</th><th className="n">Sources</th><th>State</th><th></th></tr></thead><tbody>{stories.map((x) => <tr>
@@ -165,20 +167,23 @@ admin.post("/admin/agent/stop", async (c) => {
   await audit(me(c).id, "agent.stop"); return go(c, "/admin/agent", "The run is stopped. If a story was being written, it still arrives in Review as a draft.");
 });
 admin.post("/admin/agent/ai", async (c) => {
-  const b = await body(c), before = await settings(), id = b.get("agent_ai"), choice = CHOICES.find((x) => x.id === id), cents = Number(b.get("agent_claude_cents"));
+  const b = await body(c), before = await settings(), id = b.get("agent_ai"), choice = CHOICES.find((x) => x.id === id), cents = Number(b.get("agent_claude_cents")), neurons = Number(b.get("agent_cf_neurons"));
   if (!choice) return go(c, "/admin/agent", "", "Choose an AI model.");
   if (!Number.isInteger(cents) || cents < 1 || cents > 5000) return go(c, "/admin/agent", "", "The daily limit must be between 1 and 5000 cents.");
-  const changed = [before.agent_ai !== id && `agent_ai: ${before.agent_ai} → ${id}`, before.agent_claude_cents !== String(cents) && `agent_claude_cents: ${before.agent_claude_cents} → ${cents}`].filter(Boolean);
-  await setSetting("agent_ai", id); await setSetting("agent_claude_cents", String(cents));
+  if (!Number.isInteger(neurons) || neurons < 100 || neurons > 1e6) return go(c, "/admin/agent", "", "The daily limit for Workers AI must be between 100 and 1,000,000 neurons.");
+  const changed = [before.agent_cf_neurons !== String(neurons) && `agent_cf_neurons: ${before.agent_cf_neurons} → ${neurons}`, before.agent_ai !== id && `agent_ai: ${before.agent_ai} → ${id}`, before.agent_claude_cents !== String(cents) && `agent_claude_cents: ${before.agent_claude_cents} → ${cents}`].filter(Boolean);
+  await setSetting("agent_ai", id); await setSetting("agent_claude_cents", String(cents)); await setSetting("agent_cf_neurons", String(neurons));
   if (changed.length) await audit(me(c).id, "settings.agent", "", changed.join("; "));
-  return go(c, "/admin/agent", hasKey(id) ? `Saved. ${choice.name} now does the work.` : `Saved. ${choice.name} starts once its key is added.`);
+  return go(c, "/admin/agent", hasKey(id) ? `Saved. ${choice.name} now does the work.` : id === "cloudflare" ? "Saved. Workers AI works only when the site runs on Cloudflare." : `Saved. ${choice.name} starts once its key is added.`);
 });
 admin.post("/admin/agent/models", async (c) => {
   try {
     const s = await aiSettings(), { name } = inUse(s);
     if (usesClaude(s)) { await tryClaude(s.agent_model_write); return go(c, "/admin/agent", `The key works, and ${name} answers.`); }
-    const list = await listModels(), missing = [s.agent_model_facts, s.agent_model_write].filter((m) => !list.includes(m));
-    return missing.length ? go(c, "/admin/agent", "", `The key works, but it has no model named ${missing.join(" or ")}. Available: ${list.filter((m) => /flash/.test(m)).slice(0, 12).join(", ")}`) : go(c, "/admin/agent", `The key works, and ${name} is available.`);
+    if (usesCloudflare(s)) await tryCloudflare(s.agent_model_write);
+    if (s.agent_model_facts.startsWith("@cf/")) return go(c, "/admin/agent", `${name} answers.`);
+    const list = await listModels(), missing = [s.agent_model_facts, s.agent_model_write].filter((m) => !m.startsWith("@cf/") && !list.includes(m));
+    return missing.length ? go(c, "/admin/agent", "", `The key works, but it has no model named ${missing.join(" or ")}. Available: ${list.filter((m) => /flash/.test(m)).slice(0, 12).join(", ")}`) : go(c, "/admin/agent", usesCloudflare(s) ? `${name} answers, and the Gemini key works.` : `The key works, and ${name} is available.`);
   } catch (e) { return go(c, "/admin/agent", "", (e as Error).message); }
 });
 admin.post("/admin/agent/openverse", async (c) => {

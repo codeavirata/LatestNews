@@ -1,10 +1,13 @@
 import { env } from "cloudflare:workers";
-import type { DurableStorage } from "cloudflare:workers";
+import type { DurableStorage, WorkersAi } from "cloudflare:workers";
 import type { Value } from "../types.ts";
 
 /* The same functions as src/platform/node.ts, on a Durable Object with its own SQLite database. */
 let storage: DurableStorage;
 export const attach = (s: DurableStorage) => { storage = s; };
+
+/** Cloudflare's own AI models. A pull request's trial copy has none. */
+export const workersAi: { current: WorkersAi | null } = { current: env.AI ?? null };
 
 const bind = (v: Value) => (typeof v === "boolean" ? Number(v) : v);
 export async function execute(sql: string, args: Value[]) {

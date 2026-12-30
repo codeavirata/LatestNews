@@ -4,7 +4,7 @@ import { sniff } from "../lib/images.ts";
 import { all, audit, categories, now, one, run, settings, type Row } from "../db.ts";
 import type { Env } from "../types.ts";
 import { atLeast, limited, requireRole } from "../lib/auth.ts";
-import { hasAi, usesClaude } from "../agent/ai.ts";
+import { hasAi, hasKey, usesClaude } from "../agent/ai.ts";
 import { later, redraft } from "../agent/run.ts";
 import { DONE, rewording, startReword } from "../agent/reword.ts";
 import { advise, assist, canAssist } from "../agent/assist.ts";
@@ -232,7 +232,7 @@ workspace.get("/workspace/edit/:id", async (c) => {
               <label className="toggle"><input type="checkbox" id="tips-on" defaultChecked /><span>Suggest while I write<span className="soft">Nothing in the article changes until you press a button.</span></span></label>
               <details><summary>Ask for something else</summary><div className="asks"><button type="button" className="quiet" data-assist="headlines">Suggest headlines</button><button type="button" className="quiet" data-assist="summary">Suggest a summary and key points</button><button type="button" className="quiet" data-assist="search">Suggest tags and Google text</button></div>
               <div id="assist" role="status"></div></details>
-              <p className="soft">While this is on, or when you press a button here, the text goes to {usesClaude(await settings()) ? "Claude, made by Anthropic" : "Google Gemini, and on its free plan Google may use it"}, so leave out anything confidential.</p></> : <p className="soft">Available once an AI key is set on the server.</p>}
+              <p className="soft">While this is on, or when you press a button here, the text goes to {usesClaude(await settings()) ? "Claude, made by Anthropic" : !hasKey("gemini") ? "Cloudflare's AI" : "Google Gemini, and on its free plan Google may use it"}, so leave out anything confidential.</p></> : <p className="soft">Available once an AI key is set on the server.</p>}
           </Box>
           <Box title="Key points and tags">
             <div className="field"><label htmlFor="points">Key points, one per line</label><textarea id="points" lang="hi" rows={4} defaultValue={parseList(a.key_points).join("\n")} /><span className="soft">Shown in a box above the story.</span></div>

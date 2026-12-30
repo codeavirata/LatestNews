@@ -7,7 +7,7 @@ import { QuotaError, quotaDay, type Effort, type Part } from "./gemini.ts";
 const PRICE = { read: 0.1, written: 0.5, longFrom: 100_000, long: 5 };
 const cost = (read: number, written: number) => ((read * PRICE.read + written * PRICE.written) / 1e6) * (read > PRICE.longFrom ? PRICE.long : 1);
 /** What Claude has cost today, in US dollars, going by the token counts it reports. */
-export const spentToday = async () => Number((await one("select sum(cost) c from ai_usage where day=?", quotaDay()))?.c ?? 0);
+export const spentToday = async () => Number((await one("select sum(cost) c from ai_usage where day=? and model like 'claude-%'", quotaDay()))?.c ?? 0);
 
 const client = () => {
   if (!config.claudeKey) throw new QuotaError("ANTHROPIC_API_KEY is not set");
