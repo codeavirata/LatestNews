@@ -61,6 +61,8 @@ create table if not exists articles (
 );
 create index if not exists articles_pub on articles(status, published_at desc);
 create index if not exists articles_cat on articles(category, status, published_at desc);
+-- Every start of the site looks up articles by story. Without this it reads the whole table once for each story.
+create index if not exists articles_cluster on articles(cluster_id);
 create table if not exists versions (
   id integer primary key, article_id integer not null references articles(id) on delete cascade,
   user_id integer, label text not null default '', snapshot text not null, created_at integer not null
