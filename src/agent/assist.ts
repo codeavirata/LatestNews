@@ -1,6 +1,5 @@
-import { DEFAULTS } from "../db.ts";
 import { clip, plain, slugify } from "../lib/text.ts";
-import { aiSettings, callJson, usesClaude } from "./ai.ts";
+import { aiSettings, callJson, lightModel, usesClaude } from "./ai.ts";
 import { spentToday } from "./claude.ts";
 import { QuotaError, usedToday } from "./gemini.ts";
 
@@ -42,7 +41,7 @@ const digits = (t: string): string[] => t.normalize("NFKC").replace(/[०-९]/g
 
 /** Everything the writer may want next, in one request to the light model, whose free limit is the largest. `byItself` means nobody pressed a button: that stops at half of the day's limit, so the news agent keeps the rest. */
 export async function advise(a: { title: string; dek: string; body: string; section: string }, want: string[], sections: { slug: string; name: string }[], byItself: boolean): Promise<Advice> {
-  const s = await aiSettings(), model = usesClaude(s) ? s.agent_model_facts : DEFAULTS.agent_model_facts, cap = Number(s.agent_daily_calls_facts), text = plain(a.body);
+  const s = await aiSettings(), model = lightModel(s), cap = Number(s.agent_daily_calls_facts), text = plain(a.body);
   if (byItself && (usesClaude(s) ? (await spentToday()) >= Number(s.agent_claude_cents) / 200 : (await usedToday(model)) >= cap / 2)) throw new QuotaError("Half of today's AI limit is used");
   const parts = Object.keys(PARTS).filter((k) => want.includes(k)), shape: Record<string, object> = { fixes: { type: "ARRAY", items: object({ find: str, replace: str, why: str }) }, review: strs, notes: strs, title: str, section: str };
   for (const k of parts) if (k === "google") Object.assign(shape, { seo_title: str, seo_description: str, slug: str }); else shape[k] = PARTS[k].schema;

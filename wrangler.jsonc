@@ -12,6 +12,7 @@
   "durable_objects": { "bindings": [{ "name": "SITE", "class_name": "Site" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Site"] }],
   "version_metadata": { "binding": "VERSION" },
+  "ai": { "binding": "AI" },
   "triggers": { "crons": ["*/5 * * * *"] },
   "observability": { "enabled": true },
   "vars": { "NODE_ENV": "production", "SITE_URL": "https://latestnews.naivebit.com" },

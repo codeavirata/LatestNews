@@ -21,6 +21,9 @@ export async function createTables(schema: string) {
   await db.executeMultiple(schema);
 }
 
+/** Cloudflare's AI models are there only when the site runs on Cloudflare. */
+export const workersAi: { current: { run(model: string, input: object): Promise<any> } | null } = { current: null };
+
 const versions = new Map<string, string>();
 /** Changes when the file does, so browsers can keep files forever and still see updates. */
 export function assetVersion(path: string): string {

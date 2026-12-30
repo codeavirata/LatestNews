@@ -4,7 +4,8 @@ declare module "cloudflare:workers" {
     sql: { exec(sql: string, ...args: unknown[]): { toArray(): Record<string, any>[]; one(): Record<string, any> } };
     setAlarm(at: number): Promise<void>;
   }
-  export interface Env { VERSION?: { id: string }; SITE: SiteNamespace }
+  export interface WorkersAi { run(model: string, input: object): Promise<any> }
+  export interface Env { VERSION?: { id: string }; AI?: WorkersAi; SITE: SiteNamespace }
   interface SiteNamespace {
     idFromName(name: string): unknown;
     get(id: unknown, options?: { locationHint?: string }): { fetch(request: Request): Promise<Response>; tick(): Promise<void> };
