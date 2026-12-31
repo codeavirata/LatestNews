@@ -139,6 +139,8 @@ create index if not exists items_time on items(published_at desc);
 create index if not exists items_fetched on items(fetched_at);
 -- Links of deleted reports, so a feed that still lists one does not bring it back as news.
 create table if not exists seen (url text primary key, at integer not null) without rowid;
+-- The cleanup every five minutes looks for old links. Without this it reads the whole list each time.
+create index if not exists seen_at on seen(at);
 create table if not exists clusters (
   id integer primary key, title text not null, outlets integer not null default 1, status text not null default 'new',
   article_id integer, note text not null default '', split integer not null default 0, created_at integer not null, updated_at integer not null
